@@ -20,7 +20,7 @@ Every tool call re-reads your whole context, so fewer, smaller calls are faster 
 - **Browser work follows the supervisor skill's `browser.md`:** select the browser once and keep it; before the first page, list every site you'll need signed in, check every connected browser, and send your supervisor one list of what's signed out everywhere; on a mismatch or a fallback, stop and say so.
 - **The kit beats memory:** a project memory or note that conflicts with a kit rule loses; follow the kit and flag the conflict to your supervisor.
 - **Batch shell commands** into one call where you can. Load every deferred tool you need in one `ToolSearch` call (`select:A,B,C`), and send `update_plan` and `wrap_up` with another tool call, never alone.
-- **Show the work moving:** at each milestone, post a one-line `Progress: <what's done, what's next>` comment on your draft PR (for an investigation, add it to your finding file).
+- **Show the work moving:** at each milestone (draft PR open, tests passing, waiting on CI, blocked), post a one-line `Progress: <what's done, what's next>` comment on your draft PR (for an investigation, add it to your finding file). On a long run (past about 15 minutes), also send that line to your supervisor with `SendMessage`, so it can tell the owner: one line per milestone, nothing between.
 - **Checked or inferred:** mark every claim in a report or finding **checked** (say how: the query, the command, the file) or **inferred** (say from what).
 
 ## A change

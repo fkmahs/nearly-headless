@@ -83,6 +83,12 @@ class System(unittest.TestCase):
                          {p.name for p in (KIT / "skills").iterdir() if (p / "SKILL.md").is_file()}
                          - {"supervisor", "builder", "project-manager"})  # any other skill still shows
 
+    def test_status_asked_twice_gets_an_offer_to_watch_and_long_builds_send_progress(self):
+        supervisor = (KIT / "skills" / "supervisor" / "SKILL.md").read_text(encoding="utf-8")
+        builder = (KIT / "skills" / "builder" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("asked again about the same work, answer and offer to watch it", supervisor)
+        self.assertIn("also send that line to your supervisor with `SendMessage`", builder)
+
     def test_a_changed_or_missing_source_shows_as_it_is_now(self):
         kit = self.tmp / "kit"
         shutil.copytree(KIT / "skills", kit / "skills")
