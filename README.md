@@ -84,4 +84,4 @@ In `apps/`, small apps for the Claude desktop app, separate from `nh`. Each fold
 
 | | |
 |---|---|
-| [answer-deck](apps/answer-deck/README.md) | your waiting Claude Code chats as a stack of cards, the one to answer first on top; Open chat opens it, and a replied card checks itself off |
+| [answer-deck](apps/answer-deck/README.md) | your waiting Claude Code chats as a stack of cards, the one to answer first on top; Open chat opens it, and a replied card checks itself off; quote parts of a reply to answer them, or focus on a few chats |
