@@ -11,20 +11,20 @@ You are an AI agent helping a person install Answer Deck ([README](README.md)) o
 ## What you need
 
 1. **The Claude desktop app**, signed in, on Windows, macOS or Linux. Answer Deck runs only inside it, as an installed app.
-2. **Claude Code chats on this computer**: the folder `~/.claude/projects` exists. Without it the app installs but shows "Couldn't read your chats". Chats started in the Claude desktop app's Code tab can be opened from a card; chats started only in a terminal show, but **Open chat** is off for them ("Not a desktop app chat").
+2. **Claude Code chats on this computer**: the folder `~/.claude/projects` exists. Without it the app installs but shows "Couldn't read your chats". Only chats started in the Claude desktop app's Code tab show as cards; chats started only in a terminal are left out and counted in the header ("N CLI chats hidden").
 3. **A tool that publishes a claude.ai artifact with capabilities.** In Claude Code that is the `Artifact` tool. This file is a finished page: don't run `quickstart` or start from an Artifact type. If your tool insists that you load a design or capabilities skill first, load it, but still publish this file unchanged. If you have no such tool, stop and tell the person: "I can't publish artifacts from here. Open this in Claude Code in the Claude desktop app and ask again."
 
 ## Steps
 
 ### 1. Get the file
 
-Use `apps/answer-deck/answer-deck.html` from a clone of this repo, at the version the person wants (the latest `main` by default). With no clone, download it from this public repo into a new empty folder (your scratch folder, if you have one). If your rules ask for a yes before a download, tell the person the file (`answer-deck.html`, about 60 KB, from the URL below) and wait for it:
+Use `apps/answer-deck/answer-deck.html` from a clone of this repo, at the version the person wants (the latest `main` by default). With no clone, download it from this public repo into a new empty folder (your scratch folder, if you have one). If your rules ask for a yes before a download, tell the person the file (`answer-deck.html`, about 80 KB, from the URL below) and wait for it:
 
 ```
 https://raw.githubusercontent.com/fkmahs/nearly-headless/main/apps/answer-deck/answer-deck.html
 ```
 
-Read the whole file before publishing it (about 1,200 lines: read it in pages if your reader stops short). It should start with `<title>Answer Deck</title>` and contain the line:
+Read the whole file before publishing it (about 1,550 lines: read it in pages if your reader stops short). It should start with `<title>Answer Deck</title>` and contain the line:
 
 ```html
 <script type="application/json" id="claude-artifacts-manifest">{"permissions": ["full-access"]}</script>

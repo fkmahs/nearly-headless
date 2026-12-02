@@ -103,8 +103,11 @@ button { font: inherit; color: inherit; }
 .ring text { fill: var(--ink); font: 600 11px var(--f-mono); }
 h1 { margin: 0; font: 800 22px/1.1 var(--f-display); letter-spacing: -.015em; }
 .meta { margin: 3px 0 0; color: var(--muted); font: 400 12.5px/1.4 var(--f-mono); font-variant-numeric: tabular-nums; }
-.bar-actions { display: flex; align-items: center; gap: 8px; }
+.bar-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; min-width: 0; }
 .tag { font: 500 11.5px/1 var(--f-mono); padding: 7px 10px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); background: var(--surface); white-space: nowrap; }
+button.tag { cursor: pointer; font: 500 11.5px/1 var(--f-mono); }
+button.tag:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.tag[data-on="1"] { color: var(--accent-ink); background: var(--accent); border-color: transparent; font-weight: 600; }
 .tag[data-kind="ai"] { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }
 .tag[data-kind="busy"]::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; background: var(--accent); animation: pulse 1s ease-in-out infinite; vertical-align: 1px; }
 @keyframes pulse { 50% { opacity: .25; } }
@@ -151,7 +154,7 @@ h1 { margin: 0; font: 800 22px/1.1 var(--f-display); letter-spacing: -.015em; }
 .card {
   --tone-bg: var(--t1-bg); --tone-line: var(--t1-line); --tone-ink: var(--t1-ink);
   position: absolute; left: 6px; right: 6px; top: 40px; bottom: 6px;
-  display: grid; grid-template-rows: auto minmax(0, 1fr) auto;
+  display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto;
   background: var(--tone-bg); border: 1px solid var(--tone-line); border-radius: 26px;
   box-shadow: var(--shadow); overflow: hidden; box-sizing: border-box;
   transform-origin: 50% 0%;
@@ -173,7 +176,7 @@ h1 { margin: 0; font: 800 22px/1.1 var(--f-display); letter-spacing: -.015em; }
 /* Waiting below the deck, to slide up over it. */
 .card[data-pos="below"] { transform: translate3d(0, calc(100% + 60px), 0) scale(1); z-index: 6; pointer-events: none; }
 .card.dragging { transition: none; cursor: grabbing; }
-.card:is([data-pos="1"], [data-pos="2"]) :is(.c-body, .c-foot) { visibility: hidden; }
+.card:is([data-pos="1"], [data-pos="2"]) :is(.c-body, .c-bar, .c-foot) { visibility: hidden; }
 
 .c-head { position: relative; padding: 20px 26px 14px; display: grid; gap: 10px; }
 .c-head::after {
@@ -232,6 +235,66 @@ h1 { margin: 0; font: 800 22px/1.1 var(--f-display); letter-spacing: -.015em; }
 .md.plain { white-space: pre-wrap; }
 .c-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 11px 26px 13px; border-top: 1px solid var(--tone-line); color: var(--muted); font-size: 12.5px; flex-wrap: wrap; }
 .c-foot .nolink { font-style: italic; }
+.reply-btn { all: unset; cursor: pointer; font: 600 12.5px/1 var(--f-body); color: var(--tone-ink); padding: 7px 12px; border-radius: 999px; margin-left: auto; }
+.reply-btn:hover { background: var(--chip); }
+.reply-btn:focus-visible { outline: 2px solid var(--accent); }
+
+/* The reply bar: quotes with your response to each, one overall prompt, one Copy & open. */
+.c-bar {
+  border-top: 1px solid var(--tone-line); background: color-mix(in srgb, var(--surface) 55%, var(--tone-bg));
+  padding: 10px 22px; display: grid; gap: 8px; max-height: min(260px, 34vh); overflow: auto; position: relative;
+}
+.quotes { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.quotes li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; align-items: start; }
+.quotes blockquote {
+  margin: 0; padding: 1px 0 1px 10px; border-left: 3px solid var(--tone-ink); color: var(--muted); font-size: 13px; line-height: 1.45;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere;
+}
+.quotes .rm { all: unset; cursor: pointer; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%; color: var(--muted); font-size: 16px; }
+.quotes .rm:hover { background: var(--code-bg); color: var(--ink); }
+.quotes .rm:focus-visible { outline: 2px solid var(--accent); }
+.quotes textarea { grid-column: 1 / -1; }
+.c-bar textarea {
+  width: 100%; box-sizing: border-box; resize: none; font: 400 14px/1.45 var(--f-body); color: var(--ink);
+  background: var(--surface); border: 1px solid var(--tone-line); border-radius: 10px; padding: 7px 10px; max-height: 140px;
+}
+.c-bar textarea::placeholder { color: var(--muted); }
+.c-bar textarea:focus { outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 0; border-color: transparent; }
+.bar-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.bar-row .note { margin-right: auto; font: 500 11.5px/1.3 var(--f-mono); color: var(--muted); }
+.btn.quiet { background: transparent; border-color: transparent; color: var(--muted); }
+.btn.quiet:hover:not(:disabled) { color: var(--ink); border-color: var(--line); }
+::highlight(deck-quote) { background-color: color-mix(in srgb, var(--wait) 30%, transparent); }
+
+/* The Quote button that appears over selected text. */
+.quote-btn {
+  position: fixed; z-index: 35; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 6px;
+  padding: 8px 14px; border-radius: 999px; border: 0; background: var(--ink); color: var(--bg); font: 600 13px/1 var(--f-body);
+  box-shadow: var(--shadow); cursor: pointer; animation: drop .18s var(--ease);
+}
+
+/* Focus: pick a few chats to flip through. */
+.dlg {
+  border: 1px solid var(--line); border-radius: 20px; background: var(--surface); color: var(--ink); padding: 0;
+  width: min(540px, calc(100vw - 32px)); max-height: min(80vh, 680px); box-shadow: var(--shadow);
+}
+.dlg::backdrop { background: rgba(10, 14, 22, .45); }
+.dlg[open] { display: flex; }
+.dlg form { display: flex; flex-direction: column; gap: 12px; padding: 20px; min-height: 0; width: 100%; box-sizing: border-box; }
+.dlg h2 { margin: 0; font: 700 20px/1.2 var(--f-display); }
+.dlg p { margin: 0; color: var(--muted); }
+.pick { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; overflow: auto; min-height: 0; flex: 1 1 auto; }
+.pick label {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 12px; align-items: center;
+  padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; cursor: pointer;
+}
+.pick label:has(input:checked) { border-color: color-mix(in srgb, var(--accent) 60%, var(--line)); background: color-mix(in srgb, var(--accent) 7%, var(--surface)); }
+.pick input { width: 18px; height: 18px; accent-color: var(--accent); margin: 0; }
+.pick .t { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pick .m { font: 500 11.5px/1 var(--f-mono); color: var(--muted); white-space: nowrap; }
+.pick .m[data-kind="new"] { color: var(--wait); background: var(--wait-bg); padding: 5px 8px; border-radius: 999px; }
+.dlg-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.dlg-row .grow { flex: 1; }
 
 /* Answered: the card greys a little and a calm check settles on it, then the deck moves on. */
 .c-veil {
@@ -286,6 +349,7 @@ h1 { margin: 0; font: 800 22px/1.1 var(--f-display); letter-spacing: -.015em; }
   .c-head { padding: 16px 18px 12px; }
   .c-body { padding: 0 18px 18px; }
   .c-foot { padding: 9px 18px 11px; }
+  .c-bar { padding: 10px 14px; }
   .c-num { font-size: 42px; right: 16px; }
   .why .t { font-size: 16.5px; }
   .hint { display: none; }
@@ -311,6 +375,7 @@ h1 { margin: 0; font: 800 22px/1.1 var(--f-display); letter-spacing: -.015em; }
       </div>
     </div>
     <div class="bar-actions">
+      <button class="tag" id="focus-chip" type="button" hidden>Focus</button>
       <span class="tag" id="order-tag" hidden></span>
       <button class="btn small" id="refresh" type="button" title="Read the chats again (R)">Refresh</button>
     </div>
@@ -331,6 +396,7 @@ h1 { margin: 0; font: 800 22px/1.1 var(--f-display); letter-spacing: -.015em; }
       <h2>All caught up</h2>
       <p id="done-text">Every waiting chat has been opened.</p>
       <button class="btn" id="browse" type="button">Look through chats</button>
+      <button class="btn" id="end-focus" type="button" hidden>End focus</button>
     </section>
     <section class="empty" id="empty" hidden>
       <div class="spinner" id="empty-spin"></div>
@@ -343,10 +409,24 @@ h1 { margin: 0; font: 800 22px/1.1 var(--f-display); letter-spacing: -.015em; }
     <button class="btn" id="prev" type="button" aria-label="Previous card">&larr; Previous</button>
     <button class="btn primary" id="open" type="button">Open chat</button>
     <button class="btn" id="next" type="button" aria-label="Next card">Next &rarr;</button>
-    <div class="hint">&larr; &rarr; move &middot; Enter opens the chat &middot; swipe the card &middot; R refreshes</div>
+    <div class="hint">&larr; &rarr; move &middot; Enter opens the chat &middot; select text to quote it &middot; R refreshes</div>
   </footer>
 </div>
 <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+<button id="quote-btn" class="quote-btn" type="button" hidden>&#10077; Quote</button>
+<dialog id="focus-dlg" class="dlg" aria-labelledby="focus-h">
+  <form method="dialog">
+    <h2 id="focus-h">Focus on a few chats</h2>
+    <p>Tick the chats to flip through. The rest are snoozed until you end focus.</p>
+    <ul class="pick" id="focus-list"></ul>
+    <div class="dlg-row">
+      <button class="btn small quiet" id="focus-end" type="button">End focus</button>
+      <span class="grow"></span>
+      <button class="btn small" value="cancel">Cancel</button>
+      <button class="btn small primary" id="focus-save" type="button">Focus</button>
+    </div>
+  </form>
+</dialog>
 <canvas id="confetti" hidden></canvas>
 
 <script type="module">
@@ -375,6 +455,7 @@ const REFRESH_MS = 45_000;
 const S = {
   mode: "demo", // "demo" (no desktop app API, or no access yet) | "real"
   cards: [], ranks: {}, answered: {}, leaving: null, focus: null, browsing: false, loaded: false,
+  drafts: {}, focusSet: null, hiddenCli: 0,
   refreshedAt: 0, order: "rule", orderNote: "", error: "", stack: [],
 };
 let D = null; // the desktop API, in the installed app
@@ -559,9 +640,11 @@ const refresh = async () => {
     const recent = found.filter((f) => f.size >= 0 && now - f.mtimeMs <= WEEK);
     const app = await readAppChats().catch(() => new Map());
     const list = [];
+    let hidden = 0;
     await pool(recent, 6, async (f) => {
       const chat = app.get(f.id);
-      if (chat?.isArchived) return; // archived chats are skipped
+      if (!chat) { hidden++; return; } // chats from a terminal (CLI) only: counted, not shown
+      if (chat.isArchived) return; // archived chats are skipped
       const key = `${f.size}:${f.mtimeMs}`;
       let held = transcriptCache.get(f.path);
       if (!held || held.key !== key) {
@@ -571,6 +654,7 @@ const refresh = async () => {
       list.push({ ...held.card, title: chat?.title || held.card.title, localId: chat?.localId ?? null });
     });
     S.cards = list;
+    S.hiddenCli = hidden;
     const ids = new Set(list.map((c) => c.id));
     for (const id of Object.keys(S.answered)) if (!ids.has(id)) delete S.answered[id];
     S.loaded = true;
@@ -652,9 +736,10 @@ const rank = async () => {
 const isAnswered = (c) => S.answered[c.id] !== undefined && !(c.isWaiting && c.waitingSinceMs > S.answered[c.id]);
 const isPending = (c) => c.isWaiting && !isAnswered(c);
 const score = (c) => S.ranks[c.id]?.at === c.waitingSinceMs ? S.ranks[c.id].score : -1;
+const inFocus = (c) => !S.focusSet || S.focusSet.ids.includes(c.id);
 const stackOf = () => [
-  ...S.cards.filter(isPending).sort((a, b) => score(b) - score(a) || a.waitingSinceMs - b.waitingSinceMs),
-  ...S.cards.filter((c) => !c.isWaiting && !isAnswered(c)).sort((a, b) => b.lastWrittenMs - a.lastWrittenMs),
+  ...S.cards.filter((c) => isPending(c) && inFocus(c)).sort((a, b) => score(b) - score(a) || a.waitingSinceMs - b.waitingSinceMs),
+  ...S.cards.filter((c) => !c.isWaiting && !isAnswered(c) && inFocus(c)).sort((a, b) => b.lastWrittenMs - a.lastWrittenMs),
 ];
 const frontIndex = () => Math.max(0, S.stack.findIndex((c) => c.id === S.focus));
 const front = () => S.stack[frontIndex()];
@@ -731,7 +816,12 @@ const build = (c) => {
       <span class="k reply-k">Latest reply</span>
       <div class="md"></div>
     </div>
-    <footer class="c-foot"><span class="when"></span><span class="nolink" hidden>Not a desktop app chat: no link to open</span></footer>
+    <section class="c-bar" hidden aria-label="Your reply">
+      <ol class="quotes"></ol>
+      <textarea class="prompt" rows="1" placeholder="Your reply"></textarea>
+      <div class="bar-row"><span class="note"></span><button class="btn small quiet clear" type="button">Clear</button><button class="btn small primary copy" type="button">Copy &amp; open</button></div>
+    </section>
+    <footer class="c-foot"><span class="when"></span><span class="nolink" hidden>Not a desktop app chat: no link to open</span><button class="reply-btn" type="button" hidden>Reply</button></footer>
     <div class="c-veil" aria-hidden="true">
       <div class="badge"><svg viewBox="0 0 104 104">
         <circle class="halo" cx="52" cy="52" r="46"></circle>
@@ -743,6 +833,7 @@ const build = (c) => {
       <span class="bar"><i></i></span>
     </div>`;
   el.querySelector(".title-btn").addEventListener("click", () => openChat(el._card));
+  wireBar(el);
   el.addEventListener("click", (e) => {
     const pos = el.dataset.pos;
     if (pos === "1" || pos === "2") { e.stopPropagation(); focusCard(el._card.id, -1); }
@@ -770,9 +861,8 @@ const fill = (el, c, order) => {
   tb.title = c.localId ? "Open this chat in Claude (Enter)" : "";
   el.querySelector(".c-sub").textContent = c.sub || "";
   const pill = el.querySelector(".pill");
-  if (done) { pill.dataset.kind = "ok"; pill.textContent = "\u2713 Answered"; }
-  else if (c.isWaiting) { pill.dataset.kind = "wait"; pill.textContent = `Waiting ${ago(now - c.waitingSinceMs)}`; }
-  else { pill.dataset.kind = "work"; pill.textContent = `Working \u00b7 ${ago(now - c.lastWrittenMs)} ago`; }
+  pill.hidden = !c.isWaiting; // a pill only on cards waiting on you
+  if (c.isWaiting) { pill.dataset.kind = "wait"; pill.textContent = `Waiting ${ago(now - c.waitingSinceMs)}`; }
   const r = S.ranks[c.id];
   const why = el.querySelector(".why");
   why.hidden = !(pending && r && r.at === c.waitingSinceMs);
@@ -802,6 +892,7 @@ const fill = (el, c, order) => {
   }
   el.querySelector(".when").textContent = c.isWaiting ? `Latest reply ${ago(now - c.waitingSinceMs)} ago` : `Last written ${ago(now - c.lastWrittenMs)} ago`;
   el.querySelector(".nolink").hidden = !!c.localId;
+  fillBar(el, c);
 };
 
 const setPos = (el, pos) => { if (!el.dataset.lock) el.dataset.pos = pos; };
@@ -818,6 +909,7 @@ const renderHeader = () => {
   const prefix = S.mode === "demo" ? "Example deck  \u00b7  " : "";
   q("#meta").textContent = !S.loaded ? "Reading your chats" : S.cards.length === 0 ? `${prefix}No chats in the last 7 days`
     : `${prefix}${frontIndex() + 1} of ${S.stack.length}  \u00b7  ${pending} waiting  \u00b7  updated ${ago(Date.now() - S.refreshedAt)} ago`;
+  if (S.hiddenCli) q("#meta").textContent += `  \u00b7  ${S.hiddenCli} CLI chat${S.hiddenCli === 1 ? "" : "s"} hidden`;
   const tag = q("#order-tag");
   tag.hidden = !S.loaded || S.cards.length === 0;
   tag.dataset.kind = S.order;
@@ -825,6 +917,7 @@ const renderHeader = () => {
     : `Ordered by rule${S.orderNote ? ` \u00b7 ${S.orderNote}` : ""}`;
   const pendingOrder = S.stack.filter(isPending);
   for (const el of els.values()) if (el._card) fill(el, el._card, pendingOrder.indexOf(el._card) + 1);
+  renderFocusChip();
 };
 
 let wasCaughtUp = false;
@@ -836,7 +929,7 @@ const render = () => {
   if (leaving && !S.stack.some((c) => c.id === leaving.id)) S.stack.splice(Math.max(0, Math.min(was, S.stack.length)), 0, leaving);
   else if (!leaving) S.leaving = null;
   if (S.focus && !S.stack.some((c) => c.id === S.focus)) S.focus = null;
-  const pending = S.cards.filter(isPending).length;
+  const pending = S.cards.filter((c) => isPending(c) && inFocus(c)).length;
   const caughtUp = S.loaded && S.cards.length > 0 && pending === 0 && !S.leaving && (!S.browsing || S.stack.length === 0);
   const empty = !S.loaded || S.cards.length === 0 || (S.error && S.mode === "real");
 
@@ -869,12 +962,17 @@ const render = () => {
   q("#stack").hidden = caughtUp || empty;
   q("#done").hidden = !caughtUp;
   const opened = S.cards.filter(isAnswered).length;
-  q("#done-text").textContent = opened ? `${opened} answered. Nothing is waiting on you.` : "Nothing is waiting on you.";
+  const outside = S.focusSet ? S.cards.filter((c) => isPending(c) && !inFocus(c)).length : 0;
+  q("#done-text").textContent = S.focusSet ? `Your focus chats are answered.${outside ? ` ${outside} more waiting outside focus.` : ""}`
+    : opened ? `${opened} answered. Nothing is waiting on you.` : "Nothing is waiting on you.";
   q("#browse").hidden = n === 0;
+  q("#end-focus").hidden = !S.focusSet;
   q("#empty").hidden = !empty;
   q("#empty-spin").hidden = S.loaded;
   q("#empty-title").textContent = !S.loaded ? "Reading your chats" : S.error ? "Couldn't read your chats" : "No chats in the last 7 days";
-  q("#empty-text").textContent = !S.loaded ? "This takes a moment the first time." : S.error ? `${S.error}. Press Refresh to try again.` : "Chats you've had with Claude Code this week will show up here.";
+  q("#empty-text").textContent = !S.loaded ? "This takes a moment the first time." : S.error ? `${S.error}. Press Refresh to try again.`
+    : S.hiddenCli ? `Only Claude desktop app chats show here. ${S.hiddenCli} CLI chat${S.hiddenCli === 1 ? "" : "s"} from this week ${S.hiddenCli === 1 ? "is" : "are"} hidden.`
+    : "Chats you've had in the Claude desktop app this week will show up here.";
 
   const f = front();
   const live = !caughtUp && !empty;
@@ -884,6 +982,7 @@ const render = () => {
   q("#open").textContent = S.mode === "demo" ? "Open chat (example)" : "Open chat";
   q("#refresh").hidden = S.mode !== "real";
   renderHeader();
+  paintQuotes();
 
   if (caughtUp && !wasCaughtUp && S.cards.some(isAnswered)) celebrate();
   wasCaughtUp = caughtUp;
@@ -902,6 +1001,7 @@ const dropLeaving = (afterMs = 0) => {
 const markAnswered = (c, fresh) => {
   S.answered[c.id] = c.waitingSinceMs;
   if (S.mode === "real") store.set("deck.answered.v1", S.answered);
+  if (S.drafts[c.id]) { delete S.drafts[c.id]; saveDrafts(); }
   const k = S.cards.findIndex((x) => x.id === c.id);
   if (k >= 0) S.cards[k] = fresh;
   S.leaving = c.id;
@@ -956,7 +1056,7 @@ const focusCard = (id) => {
 const attachSwipe = (el) => {
   let x0 = 0, y0 = 0, dx = 0, on = false, dragging = false, id = null;
   el.addEventListener("pointerdown", (e) => {
-    if (el.dataset.pos !== "0" || e.button !== 0 || e.target.closest("button, a, pre, table, code, .md, .ask")) return;
+    if (el.dataset.pos !== "0" || e.button !== 0 || e.target.closest("button, a, pre, table, code, textarea, .md, .ask, .c-bar")) return;
     on = true; dragging = false; x0 = e.clientX; y0 = e.clientY; dx = 0; id = e.pointerId;
   });
   el.addEventListener("pointermove", (e) => {
@@ -994,11 +1094,11 @@ const showNotice = (kind, text) => {
 const hideNotice = () => { q("#notice").hidden = true; };
 
 let opening = false;
-const openChat = async (c) => {
+const openChat = async (c, copied = false) => {
   if (!c?.localId || opening) return;
   if (S.mode === "demo") {
     // Example only: there is no chat to open, so it pretends you replied, to show what follows.
-    showNotice("info", `In the installed app, this opens \u201c${c.title}\u201d. Here, pretend you replied.`);
+    showNotice("info", `${copied ? "Copied. " : ""}In the installed app, this opens \u201c${c.title}\u201d. Here, pretend you replied.`);
     clearTimeout(demoTimer);
     demoTimer = setTimeout(() => {
       if (S.mode === "demo" && front()?.id === c.id && isPending(c)) markAnswered(c, { ...c, isWaiting: false, lastWrittenMs: Date.now() });
@@ -1013,7 +1113,7 @@ const openChat = async (c) => {
   const r = await run(cmd, args, 10_000);
   opening = false;
   if (r.code !== 0) { showNotice("bad", `Couldn't open \u201c${c.title}\u201d. Is the Claude desktop app installed?`); return; }
-  showNotice("ok", `\u2713 Opened \u201c${c.title}\u201d in Claude`);
+  showNotice("ok", copied ? `\u2713 Copied. Opened \u201c${c.title}\u201d: paste it in` : `\u2713 Opened \u201c${c.title}\u201d in Claude`);
 };
 
 // ---------- the front card: answered yet? A cheap look every 5 seconds, no Claude call ----------
@@ -1039,6 +1139,267 @@ const checkFront = async () => {
     checking = false;
   }
 };
+
+// ---------- your reply: quotes, a prompt, Copy & open ----------
+let draftTimer = 0;
+const saveDrafts = () => {
+  if (S.mode !== "real") return;
+  clearTimeout(draftTimer);
+  draftTimer = setTimeout(() => store.set("deck.drafts.v1", S.drafts), 300);
+};
+const validDrafts = (d) => {
+  const out = {};
+  if (d && typeof d === "object") for (const [id, v] of Object.entries(d)) {
+    if (!v || typeof v !== "object") continue;
+    const quotes = Array.isArray(v.quotes) ? v.quotes.filter((x) => typeof x?.text === "string").map((x) => ({ text: x.text, resp: typeof x.resp === "string" ? x.resp : "" })) : [];
+    out[id] = { quotes, prompt: typeof v.prompt === "string" ? v.prompt : "" };
+  }
+  return out;
+};
+const ensureDraft = (id) => (S.drafts[id] ??= { quotes: [], prompt: "" });
+const grow = (ta) => { ta.style.height = "auto"; ta.style.height = `${Math.min(ta.scrollHeight + 2, 140)}px`; };
+const esc = (t) => t.replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[ch]);
+
+/** The reply as plain text ("> " quotes) and as HTML (quote blocks), for the clipboard. */
+const compose = (d) => {
+  const text = [], html = [];
+  const para = (t) => `<p>${esc(t).replace(/\n/g, "<br>")}</p>`;
+  for (const x of d.quotes) {
+    text.push(x.text.split("\n").map((l) => `> ${l}`).join("\n"));
+    html.push(`<blockquote>${esc(x.text).replace(/\n/g, "<br>")}</blockquote>`);
+    const r = x.resp.trim();
+    if (r) { text.push(r); html.push(para(r)); }
+  }
+  const pr = d.prompt.trim();
+  if (pr) { text.push(pr); html.push(para(pr)); }
+  return { text: text.join("\n\n"), html: html.join("\n") };
+};
+
+/** Copies rich text where it can, plain text otherwise; says whether anything was copied. */
+const copyOut = async ({ text, html }) => {
+  try {
+    if (navigator.clipboard?.write && typeof ClipboardItem === "function") {
+      await navigator.clipboard.write([new ClipboardItem({
+        "text/plain": new Blob([text], { type: "text/plain" }),
+        "text/html": new Blob([html], { type: "text/html" }),
+      })]);
+      return true;
+    }
+  } catch {}
+  try {
+    if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(text); return true; }
+  } catch {}
+  // Last resort: the old copy command on a hidden text box. It reports whether it worked, and the copy
+  // event still carries both forms, so quotes keep their quote blocks.
+  const onCopy = (e) => {
+    if (!e.clipboardData) return;
+    e.clipboardData.setData("text/plain", text);
+    e.clipboardData.setData("text/html", html);
+    e.preventDefault();
+  };
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.setAttribute("readonly", "");
+  ta.style.cssText = "position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;pointer-events:none";
+  const before = document.activeElement;
+  document.body.appendChild(ta);
+  let ok = false;
+  document.addEventListener("copy", onCopy, true);
+  try { ta.select(); ok = document.execCommand("copy") === true; } catch { ok = false; }
+  finally { document.removeEventListener("copy", onCopy, true); ta.remove(); before?.focus?.({ preventScroll: true }); }
+  return ok;
+};
+
+const updateCopy = (el, c) => {
+  const d = S.drafts[c.id];
+  if (!d) return;
+  const out = compose(d);
+  const btn = el.querySelector(".c-bar .copy");
+  btn.disabled = !out.text || !c.localId;
+  const n = d.quotes.length;
+  el.querySelector(".c-bar .note").textContent = n ? `${n} quote${n === 1 ? "" : "s"}` : "";
+};
+
+const copyAndOpen = async (c) => {
+  const d = c && S.drafts[c.id];
+  if (!d) return;
+  const out = compose(d);
+  if (!out.text) return;
+  if (!(await copyOut(out))) { showNotice("bad", "Couldn't copy, so the chat wasn't opened. Try again."); return; }
+  openChat(c, true);
+};
+
+/** The bar's controls, wired once per card. */
+const wireBar = (el) => {
+  const p = el.querySelector(".c-bar .prompt");
+  p.addEventListener("input", () => {
+    const d = S.drafts[el._card.id];
+    if (!d) return;
+    d.prompt = p.value; grow(p); saveDrafts(); updateCopy(el, el._card);
+  });
+  el.querySelector(".c-bar .clear").addEventListener("click", () => { delete S.drafts[el._card.id]; saveDrafts(); render(); });
+  el.querySelector(".c-bar .copy").addEventListener("click", () => copyAndOpen(el._card));
+  el.querySelector(".reply-btn").addEventListener("click", () => {
+    ensureDraft(el._card.id); saveDrafts(); render();
+    el.querySelector(".c-bar .prompt").focus();
+  });
+};
+
+const fillBar = (el, c) => {
+  const d = S.drafts[c.id];
+  const bar = el.querySelector(".c-bar");
+  el.querySelector(".reply-btn").hidden = !!d || !c.isWaiting || !c.localId || c.id === S.leaving;
+  bar.hidden = !d;
+  if (!d) { el._barSig = ""; return; }
+  const sig = d.quotes.map((x) => x.text).join("\u0000") + `|${d.quotes.length}`;
+  if (el._barSig !== sig) {
+    el._barSig = sig;
+    const list = bar.querySelector(".quotes");
+    list.replaceChildren(...d.quotes.map((x) => {
+      const li = document.createElement("li");
+      const bq = Object.assign(document.createElement("blockquote"), { textContent: x.text, title: x.text });
+      const rm = Object.assign(document.createElement("button"), { type: "button", className: "rm", textContent: "×" });
+      rm.setAttribute("aria-label", "Remove this quote");
+      rm.addEventListener("click", () => { d.quotes.splice(d.quotes.indexOf(x), 1); saveDrafts(); render(); });
+      const ta = Object.assign(document.createElement("textarea"), { rows: 1, className: "resp", placeholder: "Your response to this", value: x.resp });
+      ta.addEventListener("input", () => { x.resp = ta.value; grow(ta); saveDrafts(); updateCopy(el, el._card); });
+      li.append(bq, rm, ta);
+      return li;
+    }));
+    list.hidden = d.quotes.length === 0;
+    const p = bar.querySelector(".prompt");
+    if (p.value !== d.prompt) p.value = d.prompt;
+    p.placeholder = d.quotes.length ? "Anything else to say? (optional)" : "Your reply";
+    requestAnimationFrame(() => bar.querySelectorAll("textarea").forEach(grow));
+  }
+  updateCopy(el, c);
+};
+
+// Quoting: select text on the front card and a Quote button appears over it.
+const quoteBtn = q("#quote-btn");
+let toQuote = null, selTimer = 0;
+const hideQuote = () => { quoteBtn.hidden = true; toQuote = null; };
+const checkSelection = () => {
+  const sel = getSelection();
+  const c = front();
+  const el = c && els.get(c.id);
+  if (!sel || sel.isCollapsed || !sel.rangeCount || !el || el.dataset.pos !== "0" || c.id === S.leaving) return hideQuote();
+  const r = sel.getRangeAt(0);
+  if (!el.querySelector(".c-body").contains(r.commonAncestorContainer)) return hideQuote();
+  const text = sel.toString().replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+  if (!text) return hideQuote();
+  toQuote = { id: c.id, text: text.slice(0, 2000) };
+  const box = r.getBoundingClientRect();
+  quoteBtn.hidden = false;
+  quoteBtn.style.top = `${Math.max(8, box.top - 46)}px`;
+  quoteBtn.style.left = `${Math.min(innerWidth - 60, Math.max(60, box.left + box.width / 2))}px`;
+};
+document.addEventListener("selectionchange", () => { clearTimeout(selTimer); selTimer = setTimeout(checkSelection, 120); });
+addEventListener("scroll", () => { if (!quoteBtn.hidden) checkSelection(); }, true);
+quoteBtn.addEventListener("pointerdown", (e) => e.preventDefault()); // keep the selection
+quoteBtn.addEventListener("click", () => {
+  if (!toQuote) return;
+  const { id, text } = toQuote;
+  ensureDraft(id).quotes.push({ text, resp: "" });
+  saveDrafts();
+  getSelection()?.removeAllRanges();
+  hideQuote();
+  render();
+  els.get(id)?.querySelector(".quotes li:last-child textarea")?.focus();
+});
+
+/** Where a quote sits in the reply, matched without spaces; null when it can't be found (the quote still counts). */
+const anchorOf = (root, text) => {
+  const want = text.replace(/\s+/g, "");
+  if (!root || !want) return null;
+  let flat = "";
+  const at = [];
+  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+    const v = n.nodeValue;
+    for (let i = 0; i < v.length; i++) if (!/\s/.test(v[i])) { flat += v[i]; at.push([n, i]); }
+  }
+  const k = flat.indexOf(want);
+  if (k < 0) return null;
+  const r = document.createRange();
+  r.setStart(at[k][0], at[k][1]);
+  r.setEnd(at[k + want.length - 1][0], at[k + want.length - 1][1] + 1);
+  return r;
+};
+const paintQuotes = () => {
+  if (!window.CSS?.highlights || typeof Highlight !== "function") return;
+  const c = front();
+  const el = c && els.get(c.id);
+  const d = c && S.drafts[c.id];
+  const ranges = [];
+  if (el && d) for (const x of d.quotes) {
+    const r = anchorOf(el.querySelector(".md"), x.text) ?? anchorOf(el.querySelector(".c-body"), x.text);
+    if (r) ranges.push(r);
+  }
+  if (ranges.length) CSS.highlights.set("deck-quote", new Highlight(...ranges));
+  else CSS.highlights.delete("deck-quote");
+};
+
+// ---------- focus: flip through a few chats, the rest snoozed ----------
+const validFocus = (f) => f && Array.isArray(f.ids) && f.ids.length
+  ? { ids: f.ids.filter((x) => typeof x === "string"), seen: Array.isArray(f.seen) ? f.seen.filter((x) => typeof x === "string") : [] }
+  : null;
+/** New since you picked: waiting, outside focus, never seen then, and never answered here. */
+const isNew = (c) => !!S.focusSet && isPending(c) && !inFocus(c) && !S.focusSet.seen.includes(c.id) && S.answered[c.id] === undefined;
+const saveFocus = () => { if (S.mode === "real") store.set("deck.focus.v1", S.focusSet); };
+const renderFocusChip = () => {
+  const chip = q("#focus-chip");
+  chip.hidden = !S.loaded || S.cards.length === 0;
+  const f = S.focusSet;
+  if (!f) { chip.dataset.on = "0"; chip.textContent = "Focus"; chip.title = "Pick a few chats to flip through"; return; }
+  const picked = f.ids.filter((id) => S.cards.some((c) => c.id === id)).length;
+  const fresh = S.cards.filter(isNew).length;
+  chip.dataset.on = "1";
+  chip.textContent = `Focus · ${picked} of ${S.cards.length}${fresh ? ` · +${fresh} new` : ""}`;
+  chip.title = "Change which chats you flip through";
+};
+const openFocus = () => {
+  const dlg = q("#focus-dlg");
+  const rows = [
+    ...S.cards.filter(isPending).sort((a, b) => score(b) - score(a) || a.waitingSinceMs - b.waitingSinceMs),
+    ...S.cards.filter((c) => !isPending(c)).sort((a, b) => b.lastWrittenMs - a.lastWrittenMs),
+  ];
+  const now = Date.now();
+  q("#focus-list").replaceChildren(...rows.map((c) => {
+    const li = document.createElement("li");
+    const label = document.createElement("label");
+    const box = Object.assign(document.createElement("input"), { type: "checkbox", value: c.id, checked: !!S.focusSet && inFocus(c) });
+    box.addEventListener("change", countFocus);
+    const t = Object.assign(document.createElement("span"), { className: "t", textContent: c.title || "Untitled chat" });
+    const m = Object.assign(document.createElement("span"), { className: "m" });
+    if (isNew(c)) { m.dataset.kind = "new"; m.textContent = "new"; }
+    else m.textContent = isPending(c) ? `waiting ${ago(now - c.waitingSinceMs)}` : isAnswered(c) ? "answered" : "working";
+    label.append(box, t, m);
+    li.append(label);
+    return li;
+  }));
+  q("#focus-end").hidden = !S.focusSet;
+  countFocus();
+  dlg.showModal();
+};
+const countFocus = () => {
+  const n = q("#focus-list").querySelectorAll("input:checked").length;
+  const b = q("#focus-save");
+  b.textContent = n ? `Focus on ${n}` : "Pick at least one";
+  b.disabled = n === 0;
+};
+q("#focus-chip").addEventListener("click", openFocus);
+q("#focus-save").addEventListener("click", () => {
+  const ids = [...q("#focus-list").querySelectorAll("input:checked")].map((b) => b.value);
+  S.focusSet = ids.length ? { ids, seen: [...new Set([...S.cards.map((c) => c.id), ...Object.keys(S.answered)])] } : null;
+  saveFocus();
+  S.focus = null; S.browsing = false;
+  q("#focus-dlg").close();
+  render();
+});
+const endFocus = () => { S.focusSet = null; saveFocus(); S.focus = null; q("#focus-dlg").close(); render(); };
+q("#focus-end").addEventListener("click", endFocus);
+q("#end-focus").addEventListener("click", endFocus);
 
 // ---------- celebration ----------
 const celebrate = () => {
@@ -1080,7 +1441,7 @@ q("#open").addEventListener("click", () => openChat(front()));
 q("#refresh").addEventListener("click", () => { showNotice("info", "Reading your chats again"); refresh(); });
 q("#browse").addEventListener("click", () => { S.browsing = true; S.focus = null; render(); });
 addEventListener("keydown", (e) => {
-  if (e.altKey || e.ctrlKey || e.metaKey || e.target.closest?.("input, textarea, [contenteditable]")) return;
+  if (e.altKey || e.ctrlKey || e.metaKey || q("#focus-dlg").open || e.target.closest?.("input, textarea, [contenteditable]")) return;
   if (e.key === "ArrowRight") { e.preventDefault(); move(1); }
   else if (e.key === "ArrowLeft") { e.preventDefault(); move(-1); }
   else if (e.key === "Enter" && !e.target.closest?.("button, a")) { e.preventDefault(); if (!q("#open").disabled) openChat(front()); }
@@ -1121,7 +1482,8 @@ const startReal = async () => {
   for (const el of els.values()) el.remove();
   els.clear();
   Object.assign(S, { mode: "real", cards: [], loaded: false, focus: null, browsing: false, order: "rule", orderNote: "",
-    ranks: store.get("deck.ranks.v1", {}), answered: store.get("deck.answered.v1", {}), leaving: null });
+    ranks: store.get("deck.ranks.v1", {}), answered: store.get("deck.answered.v1", {}), leaving: null,
+    drafts: validDrafts(store.get("deck.drafts.v1", {})), focusSet: validFocus(store.get("deck.focus.v1", null)), hiddenCli: 0 });
   render();
   platform = await D.os.platform().catch(() => "win32");
   home = (await D.os.homedir().catch(() => "~")).replace(/\\/g, "/");
