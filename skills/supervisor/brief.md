@@ -30,4 +30,4 @@ A local full run takes most of an hour where CI takes minutes, so never ask for 
 
 ## Reading what comes back
 - Its claims are marked **checked** (with how) or **inferred** (from what). Relay an inferred claim as inferred, or check it first with one command.
-- While it runs, its PR's latest `Progress:` comment is where it stands (`gh pr view <N> --comments`).
+- While it runs, its PR's latest `Progress:` comment is where it stands (`gh pr view <N> --comments`); on a long run it also messages you that line at each milestone.
