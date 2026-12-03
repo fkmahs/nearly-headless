@@ -80,7 +80,7 @@ Every line should start with `ok` (a `warn` line is advice). For a `FIX` line:
 
 ## 7. Open the command center
 
-`nh serve`, then open http://127.0.0.1:8765. Keep that terminal open while you use it. **Works when** your repos show, and the bottom left shows the kit's version as current.
+`nh serve`, then open http://127.0.0.1:8765. Keep that terminal open while you use it, or start it with `nh serve --background`: no window, it keeps running after the terminal or chat that started it ends, and its output goes to `serve-8765.log` beside your settings. **Works when** your repos show, and the bottom left shows the kit's version as current.
 
 `nh update` moves it to the newest release over https, with no login. A release is a merge on the public repo's main, so nothing unreleased arrives. With `auto_update = true` (setup's `--auto-update`), the first `nh` command each day does that on its own: it runs the new release's setup, which installs its skills and hooks, so turn it on only if you trust what lands on that repo's main.
 

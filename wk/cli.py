@@ -314,6 +314,8 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--port", type=int, default=8765)
     s.add_argument("--save", type=Path, help="write the page once to this file, after checking GitHub, and stop")
     s.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)  # started by nh serve itself
+    s.add_argument("--background", action="store_true", help="start it with no window, apart from this shell, and "
+                   "return once it answers; its output goes to serve-<port>.log beside the settings")
     s = sub.add_parser("privacy", help="The privacy guard: stop private names reaching a public repo (exit 1 = a "
                                        "private name was found; only where, never the name, is printed)",
                        description="push: git's pre-push hook in a public checkout (nh setup installs it) checks the "
@@ -791,6 +793,9 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
             if args.worker:
                 dashboard.work_on(s, args.port, where)
+                return 0
+            if args.background:
+                print(dashboard.start(where, args.port))
                 return 0
             dashboard.serve(s, args.port, where)
             return 0

@@ -96,9 +96,10 @@ def worktree_of(top: Path, branch: str) -> tuple[Path | None, bool]:
     return None, False
 
 
-def command_center(version: str, port: int = PORT, wait: float = WAIT, every: float = 5.0) -> str:
-    """Wait up to `wait` seconds for the command center to show `version`."""
-    seen, until = "nothing answered", time.monotonic() + wait
+def command_center(version: str, port: int = PORT, wait: float = WAIT, every: float = 5.0, where: Path | None = None) -> str:
+    """Wait up to `wait` seconds for the command center to show `version`. When nothing answers and the settings file
+    is given, start it (nh serve --background) once, so a release leaves it running whatever stopped it."""
+    seen, until, started = "nothing answered", time.monotonic() + wait, ""
     while True:
         try:
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/api", timeout=15) as reply:
@@ -106,10 +107,15 @@ def command_center(version: str, port: int = PORT, wait: float = WAIT, every: fl
         except (OSError, ValueError):
             seen = "nothing answered"
         if seen == version:
-            return f"the command center on port {port} shows {version}"
+            return f"the command center on port {port} shows {version}" + (" (it was not running: started it)"
+                                                                           if started else "")
+        if seen == "nothing answered" and where is not None and not started:
+            from . import dashboard
+            started = dashboard.start(where, port, wait=0)
         if time.monotonic() >= until:
             raise Refused(f"the command center on port {port} still shows {seen}, not {version}, after "
-                          f"{int(wait)} seconds: start it with nh serve, or check nh update's output")
+                          f"{int(wait)} seconds" + (f" ({started})" if started else "") +
+                          ": start it with nh serve --background, or check nh update's output")
         _sleep(every)
 
 
@@ -362,7 +368,7 @@ def _release(step: str, version: str, where: Path) -> str:
         from . import upkeep
         result = upkeep.update(where)
         return "nh update: " + json.dumps(result, ensure_ascii=False)[:300]
-    return command_center(version)
+    return command_center(version, where=where)
 
 
 # ---------------------------------------------------------------- the PreToolUse hook: no raw merge in a supervisor chat
