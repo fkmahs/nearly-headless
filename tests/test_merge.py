@@ -147,14 +147,14 @@ class Merge(unittest.TestCase):
         self.settings.write_text(self.settings.read_text(encoding="utf-8").replace(
             "release = []", 'release = ["command-center"]'), encoding="utf-8")
 
-        def down(v):
+        def down(v, **k):
             raise turns.Refused("the command center still shows 1.2.2")
         with mock.patch.object(merge, "command_center", down):
             code, out = self.nh("merge", "--pr", "7", "--sha", self.head, "--release", "v1.2.3")
         self.assertEqual(code, 1)
         self.assertIn("STOP  release:", out)
         self.assertTrue(self.wt.exists())  # teardown comes after the release
-        with mock.patch.object(merge, "command_center", lambda v: f"shows {v}"):
+        with mock.patch.object(merge, "command_center", lambda v, **k: f"shows {v}"):
             code, out = self.nh("merge", "--pr", "7", "--sha", self.head, "--release", "v1.2.3")
         self.assertEqual(code, 0, out)
         self.assertIn("ok    tag: v1.2.3", out)
@@ -275,7 +275,7 @@ class Merge(unittest.TestCase):
     def test_release_steps_run_after_the_tag(self):
         self.settings.write_text(self.settings.read_text(encoding="utf-8").replace(
             "release = []", 'release = ["command-center"]'), encoding="utf-8")
-        with mock.patch.object(merge, "command_center", lambda v: f"shows {v}"):
+        with mock.patch.object(merge, "command_center", lambda v, **k: f"shows {v}"):
             code, out = self.nh("merge", "--pr", "7", "--sha", self.head, "--release", "v1.2.3")
         self.assertEqual(code, 0, out)
         self.assertIn("ok    release: shows 1.2.3", out)

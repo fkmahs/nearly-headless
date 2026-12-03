@@ -495,7 +495,7 @@ class Cache:
             self._build(False)
         except Exception as exc:  # noqa: BLE001 - a failed refresh must show on the page, not die silently
             self.failed = f"the background refresh failed at {time.strftime('%H:%M')} ({type(exc).__name__}: {exc})"
-            print(f"nh serve: {self.failed}", file=sys.stderr, flush=True)
+            _say(f"nh serve: {self.failed}", err=True)
         finally:
             self.lock.release()
 
@@ -603,6 +603,15 @@ START_WITHIN = 300.0  # seconds a new worker has to gather its first view and an
 RETRY_AFTER = 300.0   # seconds before a release that failed to start is tried again
 
 
+def _say(text: str, err: bool = False) -> None:
+    """A line for the keeper's window. Its window or pipe may be gone (started hidden, or by a shell that has since
+    ended): the keeper must keep serving anyway, so a line it cannot write is dropped, never raised."""
+    try:
+        print(text, file=sys.stderr if err else sys.stdout, flush=True)
+    except (OSError, ValueError, AttributeError):  # closed pipe, closed file, or no console at all (pythonw)
+        pass
+
+
 def _share(sock: socket.socket, pid: int) -> str:
     return f"socket win {sock.share(pid).hex()}" if sys.platform == "win32" else f"socket fd {sock.fileno()}"
 
@@ -649,7 +658,7 @@ class Worker:
             if line.startswith("ready "):
                 self.version = line[6:].strip()
                 return True
-            print(line, flush=True)  # anything else it says goes on to the window
+            _say(line)  # anything else it says goes on to the window
         return False
 
     def stop(self, within: float = 90.0) -> None:
@@ -693,7 +702,7 @@ class Keeper:
     def check(self) -> None:
         """One look: start a worker again if it stopped; move to a new release once its version has held still."""
         if self.current is None or self.current.proc.poll() is not None:
-            print("nh serve: the command center stopped; starting it again", file=sys.stderr, flush=True)
+            _say("nh serve: the command center stopped; starting it again", err=True)
             self.current = self._start()
             return
         version = self.on_disk()
@@ -707,14 +716,13 @@ class Keeper:
             self.current.send(f"note nearly-headless {version} is installed, but this command center could not restart on "
                               f"it, so it still runs {self.current.version}. It tries again in 5 minutes; to restart by "
                               "hand, stop nh serve (Ctrl+C in its window) and run it again.")
-            print(f"nh serve: could not move to nearly-headless {version}; still on {self.current.version}", file=sys.stderr,
-                  flush=True)
+            _say(f"nh serve: could not move to nearly-headless {version}; still on {self.current.version}", err=True)
             return
         old, self.current = self.current, new
         stopping = threading.Thread(target=old.stop, daemon=True)
         stopping.start()
         self.stopping.append(stopping)
-        print(f"nh serve: moved to nearly-headless {new.version}", flush=True)
+        _say(f"nh serve: moved to nearly-headless {new.version}")
 
     def close(self) -> None:
         if self.current is not None:
@@ -744,15 +752,45 @@ def serve(s: dict, port: int = 8765, where: Path | None = None) -> None:
     try:
         if not keeper.begin():
             raise KitError("The command center could not start; the reason is above")
-        print(f"Command center: {url}  (Ctrl+C to stop)", flush=True)
+        _say(f"Command center: {url}  (Ctrl+C to stop)")
         while True:
             time.sleep(VERSION_EVERY)
-            keeper.check()
+            try:
+                keeper.check()
+            except Exception as exc:  # noqa: BLE001 - only Ctrl+C stops the keeper; anything else is tried again
+                _say(f"nh serve: {type(exc).__name__}: {exc}; trying again", err=True)
     except KeyboardInterrupt:
         pass
     finally:
         keeper.close()
         held.server_close()
+
+
+def start(where: Path, port: int = 8765, wait: float = 180.0, kit: Path | None = None) -> str:
+    """Start nh serve on its own, with no window and nothing tied to the shell that asked: it keeps running when that
+    shell, chat or terminal ends, and moves to each new release by itself. Its output goes to serve-<port>.log beside
+    the settings file. Waits up to `wait` seconds for it to answer (0: does not wait)."""
+    url, there = f"http://127.0.0.1:{port}", running(port)
+    if there is not None:
+        return f"already running: {url}" + (f" (nearly-headless {there['version']})" if there["version"] else
+                                             ", but it is not the command center")
+    kit, log = kit or upkeep.installed_kit(), where.parent / f"serve-{port}.log"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    cmd = [sys.executable, "-P", "-m", "wk", "--settings", str(where), "serve", "--port", str(port)]
+    env = os.environ | {"PYTHONPATH": str(kit), "PYTHONIOENCODING": "utf-8"}
+    # Windows: a hidden console of its own (its workers share it), in its own group so no Ctrl+C meant for the shell
+    # reaches it. Elsewhere: its own session, so closing the terminal does not stop it.
+    extra = {"creationflags": subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP}         if sys.platform == "win32" else {"start_new_session": True}
+    with open(log, "a", encoding="utf-8") as out:
+        pid = subprocess.Popen(cmd, cwd=str(kit), env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=out, **extra).pid
+        out.write(f"nh serve started at {time.strftime('%Y-%m-%d %H:%M')} (process {pid})\n")
+    end = time.monotonic() + wait
+    while time.monotonic() < end:
+        there = running(port)
+        if there and there["version"]:
+            return f"started: {url} (nearly-headless {there['version']}); its output goes to {core.posix(log)}"
+        time.sleep(2)
+    return f"starting: {url}; it answers once its first view is ready (see {core.posix(log)} if it does not)"
 
 
 def work_on(s: dict, port: int, where: Path | None = None, inp=None, out=None) -> None:

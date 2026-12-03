@@ -672,6 +672,83 @@ class Upkeep(unittest.TestCase):
             held.server_close()
         self.assertIsNotNone(keeper.current.proc.poll())  # Ctrl+C on nh serve leaves no worker behind
 
+    def _kit_copy(self) -> Path:
+        kit = self.tmp / "kit"
+        for part in ("wk", "skills", "templates"):
+            shutil.copytree(KIT / part, kit / part, ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copy(KIT / "AGENTS.md", kit / "AGENTS.md")
+        self.settings.write_text('owner = "tester"\n', encoding="utf-8")
+        return kit
+
+    @staticmethod
+    def _release(kit: Path, version: str) -> None:
+        init = kit / "wk" / "__init__.py"
+        init.write_text(init.read_text(encoding="utf-8").split('__version__ = "')[0] + f'__version__ = "{version}"\n',
+                        encoding="utf-8")
+
+    @staticmethod
+    def _free_port() -> int:
+        import socket
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            return s.getsockname()[1]
+
+    @staticmethod
+    def _shows(port: int, version: str, within: float) -> str:
+        end, seen = time.monotonic() + within, None
+        while time.monotonic() < end:
+            seen = dashboard.running(port)
+            if seen and seen["version"] == version:
+                return version
+            time.sleep(1)
+        return f"{seen}"
+
+    @staticmethod
+    def _end(pid: int) -> None:
+        if sys.platform == "win32":
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True)
+        else:
+            try:
+                os.killpg(pid, 9)
+            except OSError:
+                pass
+
+    def test_serve_moves_to_a_new_release_after_the_shell_that_started_it_has_gone(self):
+        """nh serve started by a shell whose output pipe is gone since (a closed terminal, a chat's finished command):
+        it says nothing while it serves, so the first thing it says is at the move to a new release, and that must
+        not stop it."""
+        kit, port = self._kit_copy(), self._free_port()
+        keeper = subprocess.Popen([sys.executable, "-P", "-m", "wk", "--settings", str(self.settings), "serve", "--port",
+                                   str(port)], cwd=str(kit), env=os.environ | {"PYTHONPATH": str(kit)},
+                                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  **({} if sys.platform == "win32" else {"start_new_session": True}))
+        try:
+            self.assertEqual(self._shows(port, __version__, 120), __version__)
+            keeper.stdout.close()  # the shell that read its output has ended
+            keeper.stderr.close()
+            self._release(kit, "98.0.0")
+            self.assertEqual(self._shows(port, "98.0.0", 120), "98.0.0")
+            self.assertIsNone(keeper.poll())
+        finally:
+            self._end(keeper.pid)
+            keeper.wait(30)
+
+    def test_a_release_starts_the_command_center_when_nothing_answers(self):
+        """nh merge's command-center step: nothing on the address, so it starts nh serve apart from itself (no window,
+        output to a log beside the settings), and it shows the release."""
+        from wk import merge
+        kit, port = self._kit_copy(), self._free_port()
+        log = self.settings.parent / f"serve-{port}.log"
+        try:
+            with mock.patch.object(upkeep, "installed_kit", lambda *a: kit):
+                said = merge.command_center(__version__, port=port, wait=120, every=1, where=self.settings)
+            self.assertEqual(said, f"the command center on port {port} shows {__version__} (it was not running: "
+                                   "started it)")
+            self.assertIn("already running", dashboard.start(self.settings, port, kit=kit))  # never a second one
+        finally:
+            pid = int(log.read_text(encoding="utf-8").split("(process ")[1].split(")")[0])
+            self._end(pid)
+
     def test_setup_clones_a_missing_repo_and_records_its_client(self):
         source = self.tmp / "source.git"
         subprocess.run(["git", "clone", "--quiet", "--bare", str(self.app), str(source)], check=True, capture_output=True)
