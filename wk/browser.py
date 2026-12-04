@@ -3,8 +3,8 @@
 guard      the PreToolUse hook (`nh browser-guard`): when a chat that already picked a browser and has worked in it
            lists or selects browsers again, Claude gets a reminder to keep the one it picked (the call still runs:
            looking for a sign-in in the other browsers, once per site, is allowed)
-conflicts  saved project memory that tells chats to break this rule (pick the browser again every turn), for nh check:
-           the kit's rule wins over a memory
+conflicts  saved project memory that tells chats to break a browser rule (pick the browser again every turn, or ask
+           the owner to switch browsers), for nh check: the kit's rule wins over a memory
 """
 
 from __future__ import annotations
@@ -17,8 +17,8 @@ PICK = re.compile(r"__(?:select_browser|list_connected_browsers)$")  # choosing 
 PINNED = ("This chat already picked its browser and has worked in it. Keep using that one: don't list or select "
           "browsers before each step, whatever a project memory or note says (the kit's rule wins; flag that note to "
           "your supervisor, or to the owner if you are the supervisor). Pick again only to look for a sign-in in the "
-          "other connected browsers, once per site, then go back. If the browser tools show a different browser than "
-          "the one you picked, stop and tell the owner plainly instead of selecting again.")
+          "other connected browsers, once per site: where one is signed in to the map's account, use it, record it with "
+          "`nh browser set` and tell the owner in one line; never ask the owner to switch browsers.")
 
 
 def guard(hook: dict) -> str:
@@ -53,8 +53,13 @@ _PICKING = re.compile(r"re-?select|select_browser|list_connected_browsers|switch
 _EVERY = re.compile(r"\b(?:every|each)\s+(?:single\s+)?(?:turn|step|time|action|call|message|reply|tool)|"
                     r"\bbefore\s+(?:every|each)\b", re.I)  # not "before any write": checking then is the kit's own
 _NOT = re.compile(r"\b(?:don'?t|do not|never|no need|stop|instead of)\b", re.I)
+_SWITCH = re.compile(r"\bswitch(?:es|ing)?\b.{0,40}?\b(?:chrome|browsers?)\b", re.I)
+_NEVER = re.compile(r"\b(?:don'?t|do not|never|no need|instead of)\b", re.I)  # "stop and ask to switch" is the old rule
+_ASK = re.compile(r"\b(?:ask|tell|have|get)\b.{0,30}?\b(?:owner|user|me|him|her|them)\b", re.I)
 CONFLICTS = ((lambda line: bool(_PICKING.search(line) and _EVERY.search(line) and not _NOT.search(line)),
-              "tells chats to pick the browser again every turn (the kit: pick it once per chat)"),)
+              "tells chats to pick the browser again every turn (the kit: pick it once per chat)"),
+             (lambda line: bool(_SWITCH.search(line) and _ASK.search(line) and not _NEVER.search(line)),
+              "tells chats to ask the owner to switch browsers (the kit: update the map and carry on)"))
 
 
 def slug(top: Path) -> str:

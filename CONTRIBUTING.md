@@ -25,6 +25,7 @@ nearly-headless stays generic: no client names, tickets, billing figures or pers
 | `wk/cli.py`, `wk/core.py`, `wk/__main__.py` | the nearest tests: `python -m unittest tests.test_work`, plus the test files for the commands you changed |
 | `wk/privacy.py` | `python -m unittest tests.test_privacy tests.test_turns tests.test_upkeep` |
 | `bin/nh`, `bin/nh.cmd`, `bin/wk`, `bin/wk.cmd` (the launchers and their forwarding) | `python -m unittest tests.test_privacy tests.test_upkeep` |
+| `wk/keepfresh.py` (keeping sign-ins fresh; the command center shows its latest night) | `python -m unittest tests.test_keepfresh tests.test_upkeep tests.test_system` |
 | `wk/audit.py` | `python -m unittest tests.test_audit` |
 | `wk/browser.py` (the browser-guard hook, saved memory against the kit) | `python -m unittest tests.test_browser tests.test_check tests.test_upkeep tests.test_system tests.test_reply` |
 | `wk/testmap.py` | `python -m unittest tests.test_testmap tests.test_turns` |
