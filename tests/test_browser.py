@@ -82,6 +82,24 @@ class Conflicts(unittest.TestCase):
         self.assertEqual(found, [("browser.md", 2), ("browser.md", 3)])  # a check before a write is the kit's own
         self.assertEqual(browser.conflicts(tmp / "elsewhere", tmp / "projects"), [])
 
+    def test_a_memory_telling_chats_to_ask_the_owner_to_switch_browsers_is_found(self):
+        tmp = Path(tempfile.mkdtemp())
+        top = tmp / "repos" / "app"
+        memory = tmp / "projects" / browser.slug(top) / "memory"
+        memory.mkdir(parents=True)
+        (memory / "browser.md").write_text(
+            "On a mismatch, stop and ask the owner to switch to the work browser.\n"
+            "Never ask the owner to switch browsers.\nWork sites live in one Chrome.\n"
+            "Tell the user to switch Chrome profiles if signed out.\n", encoding="utf-8")
+        found = [(h["line"], h["what"]) for h in browser.conflicts(top, tmp / "projects")]
+        self.assertEqual([n for n, _ in found], [1, 4])
+        self.assertIn("switch browsers", found[0][1])
+
+    def test_the_reminder_says_fix_the_map_never_ask_to_switch(self):
+        self.assertIn("nh browser set", browser.PINNED)
+        self.assertIn("never ask the owner to switch", browser.PINNED)
+        self.assertNotIn("stop and tell the owner", browser.PINNED)
+
     def test_the_folder_name_is_claude_codes(self):
         self.assertEqual(browser.slug(Path("C:/Projects/work-kit")) if sys.platform == "win32" else
                          browser.slug(Path("/home/u/work-kit")),
