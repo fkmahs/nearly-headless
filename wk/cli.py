@@ -194,20 +194,22 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--at", default="", help="with --checked: when its read started, e.g. 2026-11-04T10:30+05:00 "
                                             "(no zone: local time)")
 
-    s = sub.add_parser("keepfresh", help="Keep work-site sign-ins fresh overnight, per repo (on, off, log; due and "
-                                         "record are for the scheduled run)",
-                       description="A scheduled run opens each site in the repo's lists' browser maps, checks it is "
-                                   "signed in and closes the tabs it opened (skills/supervisor/keepfresh.md). on/off: "
-                                   "switch it for a repo (off until switched on). log: one line per night. due: what "
-                                   "this run checks, or that it skips because another chat used Claude in Chrome a "
-                                   "moment ago (logged). record: one run's outcome. All of it is this laptop's own "
-                                   "state in the repo's Git folder, never committed.")
-    s.add_argument("action", choices=["on", "off", "log", "due", "record"])
-    s.add_argument("repo", nargs="?", help="the repo's name in this laptop's settings (log without it: every repo)")
-    s.add_argument("--fresh", nargs="+", default=[], help="record: the sites found signed in")
-    s.add_argument("--out", nargs="+", default=[], help="record: the sites signed out in every connected browser")
-    s.add_argument("--skipped", default="", help="record: why this run checked nothing (e.g. browser not connected)")
-    s.add_argument("--note", default="", help="record: one short line, e.g. a site signed in only in another browser")
+    s = sub.add_parser("keepfresh", help="Keep work-site sign-ins fresh, per repo, with a Windows scheduled job and "
+                                         "no model (site, on, off, run, log)",
+                       description="site add|remove|list <repo>: the repo's own sites and the Chrome profile they "
+                                   "open in. on: register the repo's Task Scheduler job \"nh keepfresh <repo>\" (every "
+                                   "15 minutes, all day, only while you are logged on); off: remove it. Windows only "
+                                   "for now. run: one pass by hand. log: one line per night. Each run opens each site "
+                                   "in its own new Chrome window, reads the window's title, closes only that window "
+                                   "and logs one line (skills/supervisor/keepfresh.md). Sites, switch and log are this "
+                                   "laptop's own, in the repo's Git folder, never committed.")
+    s.add_argument("action", choices=["site", "on", "off", "run", "log"])
+    s.add_argument("words", nargs="*", help="site: add|remove|list <repo> [<address or name>]; others: <repo> (log "
+                                            "without it: every repo)")
+    s.add_argument("--name", default="", help="site add: a short name for the log (default: the site's host)")
+    s.add_argument("--profile", default="", help="site add: the Chrome profile folder the sites open in, e.g. Default "
+                                                 "or \"Profile 2\" (default: Default)")
+    s.add_argument("--from-maps", action="store_true", help="site add: every site in the repo's lists' browser maps")
     s.add_argument("--nights", type=int, default=7, help="log: how many nights (default 7)")
 
     s = sub.add_parser("inbox", help="Messages routed to a list, each a link and one line (add, list, done, check)",
@@ -532,43 +534,48 @@ def _channels(args, s):
 
 def _keepfresh(args, s):
     from . import keepfresh, work
-    if args.action == "due":
-        result = keepfresh.due(s)
-        if not result["repos"]:
-            return result, "Nothing to do: no repo has keep-fresh switched on. End the run."
-        if result["busy"]:
-            return result, f"Browser busy: {result['busy']}. Skipped and logged. End the run."
-        lines = [f"now: {result['now']}"]
-        for x in result["repos"]:
-            by = {}
-            for site in x["sites"]:
-                by.setdefault(site["browser"], []).append(site["site"])
-            lines += [f"{x['repo']}: {b}: {', '.join(hosts)}" for b, hosts in by.items()]
-            lines += [f"{x['repo']}: left out tonight, signed out everywhere at {t}: {h}"
-                      for h, t in x["left_out"].items()]
-            if not x["sites"]:
-                lines.append(f"{x['repo']}: nothing left to check tonight")
-        return result, "\n".join(lines)
-    if args.action == "log" and not args.repo:
+    words = list(args.words)
+    if args.action == "site":
+        if len(words) < 2 or words[0] not in ("add", "remove", "list"):
+            raise KitError("nh keepfresh site add|remove|list <repo> [<address or name>]")
+        how, r = words[0], work.Repo(s, words[1])
+        if how == "add":
+            result = keepfresh.site_add(r, words[2] if len(words) > 2 else "", args.name, args.profile, args.from_maps)
+            said = f"added {', '.join(result['added'])}" if result["added"] else "nothing new added"
+            tail = f" (it is on: nh keepfresh on {r.name} again only if you changed the profile)" if result["on"] else                 f"; when ready: nh keepfresh on {r.name}"
+            return result, f"{r.name}: {said}; Chrome profile {result['profile']}{tail}"
+        if how == "remove":
+            if len(words) < 3:
+                raise KitError(f"nh keepfresh site remove {r.name} <address or name>")
+            result = keepfresh.site_remove(r, words[2])
+            return result, f"{r.name}: removed {words[2]}; {len(result['sites'])} left"
+        data = keepfresh.state(keepfresh._dir(r))
+        lines = [f"{r.name}: keep-fresh {'on' if data['on'] else 'off'}, Chrome profile {data['profile']}"]
+        lines += [f"  {x['name']}: {x['url']}" for x in data["sites"]] or ["  no sites yet"]
+        return data, "\n".join(lines)
+    if args.action == "log" and not words:
         names = list(s.get("repos") or {})
-    elif not args.repo:
+    elif not words:
         raise KitError(f"nh keepfresh {args.action} needs the repo: nh keepfresh {args.action} <repo>")
     else:
-        names = [args.repo]
+        names = [words[0]]
     if args.action in ("on", "off"):
-        result = keepfresh.switch(work.Repo(s, args.repo), args.action == "on")
-        said = ("switched on: the scheduled run checks its sites from its next run" if result["on"] else
-                "switched off" if result["changed"] else "already off")
-        return result, f"{args.repo}: keep-fresh {said}"
-    if args.action == "record":
-        result = keepfresh.record(work.Repo(s, args.repo), args.fresh, args.out, args.skipped, args.note)
-        return result, f"{args.repo}: recorded at {result['at']}"
+        result = keepfresh.switch(work.Repo(s, names[0]), args.action == "on")
+        said = (f"on: Task Scheduler job \"{result['job']}\" opens {', '.join(result['sites'])} in Chrome profile "
+                f"{result['profile']} every {result['every']} minutes while you are logged on" if result["on"] else
+                f"off: job \"{result['job']}\" removed" if result["changed"] else "already off")
+        return result, f"{names[0]}: keep-fresh {said}"
+    if args.action == "run":
+        r = work.Repo(s, names[0])
+        result = keepfresh.run(keepfresh._dir(r), by_hand=True)
+        said = result.get("skipped") or " ".join(f"{n}={v}" for n, v in result["results"].items())
+        return result, f"{r.name}: {said} (logged)"
     data, lines = {}, []
     for name in names:
         r = work.Repo(s, name)
         rows = keepfresh.nights(r, args.nights)
         on = keepfresh.is_on(r)
-        if not (rows or on or args.repo):
+        if not (rows or on or words):
             continue
         data[name] = {"on": on, "nights": rows}
         lines.append(f"{name}: keep-fresh {'on' if on else 'off'}")

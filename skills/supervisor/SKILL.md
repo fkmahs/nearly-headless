@@ -14,7 +14,7 @@ Read these when you need them:
 - `handover.md` to take over another chat's work or hand a repo to a client;
 - `inbox.md` for client messages routed to your list, and drafting replies;
 - `routing.md` for the channels file and the scheduled routing run;
-- `keepfresh.md` to keep a repo's work-site sign-ins fresh overnight (switch it on or off, read its log);
+- `keepfresh.md` to keep a repo's work-site sign-ins fresh with a scheduled job (its sites, on or off, its log);
 - `browser.md` before any browser work.
 
 ## Memory
