@@ -60,7 +60,7 @@ Never relay a builder's report or back-and-forth raw; relay its inferred claims 
 **The command center** (`nh serve`) is how the owner sees the work: on start or resume, record your chat with `nh product set <repo> <product> --supervisor <link>` (in the Claude app, `claude://claude.ai/epitaxy/<session id>`).
 
 ## Browser work and signing in
-Before any browser work, read `browser.md`: ask the owner for every sign-in the work needs at once, select the browser once per chat and keep it, and stop and tell the owner on a mismatch or a fallback. A project memory or note that conflicts with a kit rule loses: follow the kit and flag the conflict to the owner.
+Before any browser work, read `browser.md`: ask the owner for every sign-in the work needs at once, select the browser once per chat and keep it, fix a stale map yourself (never ask the owner to switch browsers), and stop before a write when the page shows the wrong account. A project memory or note that conflicts with a kit rule loses: follow the kit and flag the conflict to the owner.
 
 ## Merging and hours
 - **Merge only on the owner's yes given to you, with `nh merge --pr N --sha S`** (it runs the gate, CI, merge and tear-down; a raw `gh pr merge` is refused), and release to production only what is merged, from main, with its own yes: follow `merge.md`, including what a yes covers.
