@@ -60,7 +60,12 @@ class FakeEngine:
         if any(args[:len(r)] == r for r in self.refuse):
             return 1, f"nh: refused: {' '.join(args)}"
         if args[:2] == ("gate", "approved"):   # like wk: it names the comment it accepted (the approver's line)
-            ok = [c for c in (self.pr or {}).get("comments", []) if c.get("body", "").startswith("Approved by Owner:")]
+            action, pr = args[-1], self.pr or {}
+            ok = [c for c in pr.get("comments", []) if c.get("body", "").startswith(f"Approved by Owner: {action} @")]
+            if action == "skip sandbox":   # the owner's skip at the PR's head, or a refusal
+                ok = [c for c in ok if f"@ {pr.get('headRefOid', '')[:7]}" in c["body"]]
+                if not ok:
+                    return 1, "nh: refused: no skip sandbox approval at the PR head"
             return 0, json.dumps({"ok": True, "comment": ok[-1].get("url", "") if ok else ""})
         return 0, "{}"
 
@@ -75,10 +80,13 @@ class FakeEngine:
         return stack
 
 
-def merged_pr(merge, head, action="deploy", extra="", approver="Owner"):
-    """gh pr view data for a merged PR approved for action at head (the PR's own head commit, not the merge)."""
+def merged_pr(merge, head, action="deploy", extra="", approver="Owner", proof=True):
+    """gh pr view data for a merged PR approved for action at head (the PR's own head commit, not the merge), with
+    its sandbox proof at head unless proof is False."""
+    sandbox = [{"body": f"Sandbox proof @ {head[:7]}\nRan the suitelet in sandbox; it showed the report.",
+                "url": "https://x/pull/7#c0"}] if proof else []
     return {"state": "MERGED", "mergeCommit": {"oid": merge}, "headRefOid": head, "url": "https://x/pull/7",
-            "comments": [{"body": "Ready @ " + head[:7], "url": "https://x/pull/7#c1"},
+            "comments": sandbox + [{"body": "Ready @ " + head[:7], "url": "https://x/pull/7#c1"},
                          {"body": f"Approved by {approver}: {action} to production @ {head[:7]}\n{extra}".strip(),
                           "url": "https://x/pull/7#c2"}]}
 
@@ -996,6 +1004,69 @@ class ProdFromMainTest(GitRepoTest):
         cli.assert_called_once()
         self.assertTrue(self.run_git("tag", "-l", "prod-*-pr7"))
 
+    def with_comment(self, body, proof=False):
+        pr = merged_pr(self.merge, self.pr_head, proof=proof)
+        pr["comments"].append({"body": body, "url": "https://x/pull/7#c9"})
+        return pr
+
+    def test_no_sandbox_proof_refuses_deploy_upload_and_dry_run(self):
+        for argv in (("deploy", "prod", "--pr", "7"), ("deploy", "prod", "--pr", "7", "--dryrun")):
+            code, out, cli = self.run_main(*argv, engine=FakeEngine(pr=merged_pr(self.merge, self.pr_head, proof=False)))
+            self.assertNotEqual(code, 0, out)
+            self.assertIn("PR #7 can't go to production: it has no sandbox proof", out)
+            self.assertIn(f"'Sandbox proof @ {self.pr_head[:12]}'", out)
+            self.assertIn(f"'Approved by the owner: skip sandbox @ {self.pr_head[:12]}' and the reason", out)
+            cli.assert_not_called()
+        engine = FakeEngine(pr=merged_pr(self.merge, self.pr_head, "upload", proof=False))
+        with mock.patch.object(sdf, "node_check"), mock.patch.object(sdf, "CABINET", self.root / "src" / "FileCabinet"):
+            code, out, cli = self.run_main("upload", "prod", "--pr", "7",
+                                           "--paths", "/SuiteScripts/ACME/PnL/acme_sl_pnl.js", engine=engine)
+        self.assertEqual(code, 2, out)
+        self.assertIn("it has no sandbox proof", out)
+        cli.assert_not_called()
+        self.assertFalse(self.run_git("tag", "-l", "prod-*-pr7"))
+
+    def test_sandbox_proof_at_the_pr_head_passes(self):
+        code, out, cli = self.deploy(FakeEngine(pr=merged_pr(self.merge, self.pr_head)), "--pr", "7")
+        self.assertEqual(code, 0, out)
+        cli.assert_called_once()
+
+    def test_sandbox_proof_at_another_sha_refuses(self):
+        pr = self.with_comment("Sandbox proof @ 1234567\nRan it.")
+        code, out, cli = self.deploy(FakeEngine(pr=pr), "--pr", "7")
+        self.assertEqual(code, 2)
+        self.assertIn("its sandbox proof names 1234567, not the PR's head", out)
+        cli.assert_not_called()
+
+    def test_sandbox_proof_saying_nothing_refuses(self):
+        code, out, cli = self.deploy(FakeEngine(pr=self.with_comment(f"Sandbox proof @ {self.pr_head[:7]}")), "--pr", "7")
+        self.assertEqual(code, 2)
+        self.assertIn("doesn't say what was run and seen", out)
+        cli.assert_not_called()
+
+    def test_the_owners_skip_with_a_reason_passes(self):
+        pr = self.with_comment(f"Approved by Owner: skip sandbox @ {self.pr_head[:7]}\nSandbox lacks the bundle.")
+        engine = FakeEngine(pr=pr)
+        code, out, cli = self.deploy(engine, "--pr", "7")
+        self.assertEqual(code, 0, out)
+        self.assertIn(("gate", "approved", "--pr", "7", "--action", "skip sandbox"), engine.calls)
+        cli.assert_called_once()
+
+    def test_the_owners_skip_without_a_reason_refuses(self):
+        pr = self.with_comment(f"Approved by Owner: skip sandbox @ {self.pr_head[:7]}")
+        code, out, cli = self.deploy(FakeEngine(pr=pr), "--pr", "7")
+        self.assertEqual(code, 2)
+        self.assertIn("the owner's skip comment gives no reason", out)
+        cli.assert_not_called()
+
+    def test_a_skip_at_another_sha_or_by_someone_else_refuses(self):
+        for body, why in (("Approved by Owner: skip sandbox @ 1234567\nNo sandbox.", "its skip comment names 1234567"),
+                          (f"Approved by Bob: skip sandbox @ {self.pr_head[:7]}\nNo sandbox.", "it has no sandbox proof")):
+            code, out, cli = self.deploy(FakeEngine(pr=self.with_comment(body)), "--pr", "7")
+            self.assertEqual(code, 2, body)
+            self.assertIn(why, out)
+            cli.assert_not_called()
+
     def test_another_prs_change_in_a_sent_file_needs_naming_on_the_approval_comment(self):
         self.run_git("checkout", "-q", "-b", "v2")
         self.commit(self.PNL, "pnl v2", "P&L v2")
@@ -1029,7 +1100,7 @@ class ProdFromMainTest(GitRepoTest):
         self.assertEqual(code, 2)
         self.assertIn("PR #7 (NOT COVERED)", out)
         cli.assert_not_called()
-        self.assertEqual(sdf.approval_comment(pr, json.dumps({"comment": "https://x/pull/7#c2"})), pr["comments"][1]["body"])
+        self.assertEqual(sdf.approval_comment(pr, json.dumps({"comment": "https://x/pull/7#c2"})), pr["comments"][2]["body"])
         self.assertEqual(sdf.approval_comment(pr, "not json"), "")
 
     def test_a_squash_or_rebase_merge_refuses(self):
@@ -1132,6 +1203,7 @@ class SandboxTurnTest(GitRepoTest):
         self.assertEqual(self.checks(engine), [(self.PNL, self.PNL_XML)])
         cli.assert_called_once()
         self.assertEqual(cli.call_args[0][0], ["project:deploy", "--validate"])   # files and objects: a project deploy
+        self.assertFalse([c for c in engine.calls if c[:2] == ("gate", "approved") or c[0] == "gh"])   # no sandbox proof asked
 
     def test_a_files_only_deploy_goes_by_upload(self):
         """A project deploy without <objects> is refused by NetSuite."""
