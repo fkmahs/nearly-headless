@@ -34,6 +34,7 @@ Each one is already how the kit's own pages work ([`wk/page.html`](../wk/page.ht
 4. **Tables stay readable.** Numbers use `font-variant-numeric: tabular-nums` and align right; a wide table scrolls inside its own box, with its header row or first column `position: sticky`.
 5. **Respect reduced motion.** Under `@media (prefers-reduced-motion: reduce)` animations and transitions stop (WCAG 2.3.3); check the same setting before running a Motion animation. Nothing a person needs depends on seeing the animation.
 6. **Works at phone width.** The layout collapses to one column on narrow screens, with no sideways page scroll.
+7. **Button labels are plain words**: a verb and its object ("Request W-9", "Export CSV"), never a trailing "…" or other decoration.
 
 ## Considered, left out
 
