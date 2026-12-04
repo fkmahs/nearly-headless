@@ -57,8 +57,7 @@ LEADING_PIECE = re.compile(r"^\W*(?:after|for|on|re)?\s*P\d+\b", re.I)
 
 TODO_DAYS = 30      # a to-do piece with no note line or change for this long: drop, park or start it
 # Word budgets for the instructions chats read, every word paid for on each read: a skill's SKILL.md, its other .md
-# (reference) files, and a repo's AGENTS.md and CLAUDE.md. The supervisor skill was trimmed to about 1,300 words and
-# the longest reference file is under 800, so these leave room without letting a file double.
+# (reference) files, and a repo's AGENTS.md and CLAUDE.md. The kit holds its own skills to them (tests/test_text.py).
 WORD_BUDGET = {"skill": 1500, "reference": 1000, "instructions": 1500}
 SKILL_DIRS = ("skills", ".claude/skills")  # where a repo keeps its skills, each <dir>/<name>/SKILL.md
 ALIKE = 0.6         # two open pieces whose names share this much of their words, two words at least, look alike
