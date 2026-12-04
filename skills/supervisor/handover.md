@@ -1,5 +1,8 @@
 # Handing work over
 
+## Starting a new list
+Launched for a new area: `nh product add <repo> <product> --line "<what it is, in the client's words>"`, then `nh product set <repo> <product> --title "<its name for the owner>"`.
+
 ## Taking over an existing chat
 It can't be nested under you, so it hands off:
 1. It pushes its work and writes a handoff note in its PR, or in its reply to you when it has no PR.
