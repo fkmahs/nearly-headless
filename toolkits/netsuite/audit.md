@@ -60,6 +60,7 @@ Run this before any NetSuite change goes to production: scripts, Suitelet pages,
 - Follows the repo's UI rules; checked at the user's real window width.
 
 ### 9. Sandbox and release
+- **Sandbox proof:** each changed path run live in sandbox, posted as `Sandbox proof @ <PR head>` (what was run, what was seen), or the owner's `skip sandbox` approval with a reason. Tests never stand in for it. Missing: a Blocker.
 - Sandbox differs from production: features, bundles, roles, numbering, and data. Name what differs and what it could hide.
 - Sandbox runs have no live side effects: emails, bank files, integrations are off or pointed at test targets.
 - Deployment settings: status, audience, log level, concurrency, execute-as role.

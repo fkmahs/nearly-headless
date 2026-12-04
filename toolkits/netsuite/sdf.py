@@ -17,8 +17,9 @@ ID by rewriting the git-ignored project.json before each call. Turns and gates c
   - production (--pr N): the src/ files and objects the PR's merge commit changed.
 - production runs only after the merge: on main, clean and level with origin/main (`nh gate release`), for a merged
   PR (--pr N) whose merge commit is in HEAD, with the owner's approval comment on that PR for its head commit
-  (`nh gate approved --pr N --action "deploy to production"`, or "upload to production"); a release is tagged
-  prod-<date>-pr<N>, listing the files it sent.
+  (`nh gate approved --pr N --action "deploy to production"`, or "upload to production"), and a `Sandbox proof @
+  <head>` comment on it (or the owner's `Approved by the owner: skip sandbox @ <head>` with the reason); a release
+  is tagged prod-<date>-pr<N>, listing the files it sent.
 - sandbox turns: a sandbox deploy or upload is refused unless this branch holds a turn on every file it sends
   (`nh turn check sandbox <files>`). `release sb` puts main's version of those files back, then frees the turn.
 - production compare: before a production deploy or upload (and in its dry run), production's current copy of every
@@ -397,6 +398,48 @@ def kit_checkout_refusal():
     return "\n".join(found) or None
 
 
+SANDBOX_PROOF = re.compile(r"^\s*sandbox proof\s*@\s*([0-9a-f]{7,40})\s*$", re.I | re.M)
+APPROVAL_LINE = re.compile(r"^\s*approved by [^:\n]+:.*@\s*[0-9a-f]{7,40}\s*$", re.I | re.M)
+SKIP_SANDBOX = "skip sandbox"
+SKIP_LINE = re.compile(r"^\s*approved by [^:\n]+:\s*skip sandbox\s*@\s*([0-9a-f]{7,40})\s*$", re.I | re.M)
+
+
+def sandbox_refusal(pr, data):
+    """The refusal when merged PR #pr has neither a `Sandbox proof @ <head>` comment saying what was run and seen,
+    nor the owner's `Approved by the owner: skip sandbox @ <head>` comment with the reason (nh gate approved decides
+    who, as for the release approval). <head> is the PR's head: the commit the owner approved and merged. None when
+    one is there. Tests are never a substitute."""
+    head = (data.get("headRefOid") or "").lower()
+    named, skips, empty = [], [], False
+    for c in data.get("comments", []):
+        body = c.get("body", "")
+        skips += [sha for sha in SKIP_LINE.findall(body) if not head.startswith(sha.lower())]
+        for sha in SANDBOX_PROOF.findall(body):
+            if not head.startswith(sha.lower()):
+                named.append(sha)
+            elif SANDBOX_PROOF.sub("", body).strip():
+                return None
+            else:
+                empty = True
+    code, out = wk("gate", "approved", "--pr", str(pr), "--action", SKIP_SANDBOX)
+    if not code:
+        if APPROVAL_LINE.sub("", approval_comment(data, out)).strip():
+            return None
+        why = "the owner's skip comment gives no reason"
+    elif empty:
+        why = "its sandbox proof doesn't say what was run and seen"
+    elif named or skips:
+        what = "sandbox proof" if named else "skip comment"
+        why = f"its {what} names {', '.join(sorted(set(named or skips)))}, not the PR's head (the approved commit)"
+    else:
+        why = "it has no sandbox proof"
+    sha = head[:12] or "<sha>"
+    return (f"PR #{pr} can't go to production: {why}. Every change that runs in NetSuite is proven in sandbox first: "
+            f"run each changed path live in sandbox and post a PR comment whose first line is 'Sandbox proof @ {sha}', "
+            f"then what was run and what was seen. Only the owner can waive it, with a PR comment "
+            f"'Approved by the owner: {SKIP_SANDBOX} @ {sha}' and the reason on the next line")
+
+
 def prod_gates(action, pr):
     """(refusals, approval, PR data): the production gates' refusals, in order, the approval for the production
     compare, and what gh says about the PR (its merge commit sets what a deploy sends). Each gate's refusal is
@@ -413,9 +456,10 @@ def prod_gates(action, pr):
         return refusals + [refusal], None, data
     args = ("gate", "approved", "--pr", str(pr), "--action", prod_action(action))
     code, out = wk(*args)
+    sandbox = [r for r in [sandbox_refusal(pr, data)] if r]
     if code:
-        return refusals + [f"nh {' '.join(args)}: {out}"], None, data
-    return refusals, {"label": pr_label(pr), "text": approval_comment(data, out), "pr": pr}, data
+        return refusals + [f"nh {' '.join(args)}: {out}"] + sandbox, None, data
+    return refusals + sandbox, {"label": pr_label(pr), "text": approval_comment(data, out), "pr": pr}, data
 
 
 def check_prod_gates(action, pr):
