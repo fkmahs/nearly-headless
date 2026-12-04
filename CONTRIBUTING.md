@@ -14,7 +14,7 @@ nearly-headless stays generic: no client names, tickets, billing figures or pers
 | `wk/reply.py` (its feedback says "missing", which `nh health` counts) | `python -m unittest tests.test_reply tests.test_health` |
 | `wk/turns.py` | `python -m unittest tests.test_turns` |
 | `wk/work.py` | `python -m unittest tests.test_work` |
-| `wk/check.py` | `python -m unittest tests.test_check` |
+| `wk/check.py` | `python -m unittest tests.test_check tests.test_text` |
 | `wk/merge.py` (nh merge and its merge-guard hook) | `python -m unittest tests.test_merge tests.test_turns tests.test_upkeep tests.test_reply` |
 | `wk/usage.py` | `python -m unittest tests.test_usage tests.test_check tests.test_health` |
 | `wk/health.py` | `python -m unittest tests.test_health` |
@@ -22,7 +22,7 @@ nearly-headless stays generic: no client names, tickets, billing figures or pers
 | `wk/system.py` | `python -m unittest tests.test_system tests.test_upkeep` |
 | `wk/keepout.py` | `python -m unittest tests.test_check tests.test_upkeep` |
 | `wk/settings.py` | `python -m unittest tests.test_work tests.test_upkeep` |
-| `wk/cli.py`, `wk/core.py`, `wk/__main__.py` | the nearest tests: `python -m unittest tests.test_work`, plus the test files for the commands you changed |
+| `wk/cli.py`, `wk/core.py`, `wk/__main__.py` | the nearest tests: `python -m unittest tests.test_work tests.test_text`, plus the test files for the commands you changed |
 | `wk/privacy.py` | `python -m unittest tests.test_privacy tests.test_turns tests.test_upkeep` |
 | `bin/nh`, `bin/nh.cmd`, `bin/wk`, `bin/wk.cmd` (the launchers and their forwarding) | `python -m unittest tests.test_privacy tests.test_upkeep` |
 | `wk/keepfresh.py`, `bin/nh-keepfresh.pyw` (keeping sign-ins fresh; the command center shows its latest night) | `python -m unittest tests.test_keepfresh tests.test_upkeep tests.test_system` |
@@ -32,5 +32,6 @@ nearly-headless stays generic: no client names, tickets, billing figures or pers
 | `wk-test.Dockerfile`, `wk/images/` (the Linux images `nh test` runs in; a changed file builds a new one) | `python -m unittest tests.test_testmap tests.test_work` |
 | `tests/test_<name>.py` | `python -m unittest tests.test_<name>` |
 | `toolkits/<kit>/` | `python -m unittest discover -s toolkits/<kit>/tests` |
-| `wk/__init__.py` (version only), `skills/`, `docs/`, `apps/`, `*.md`, `templates/pull_request_template.md`, `LICENSE` | none: read the diff |
+| `skills/`, `docs/`, `apps/`, `*.md`, `templates/pull_request_template.md` (the kit's own text: word budget, the `nh` commands it names, no old `wk` name, reference files pointed to) | `python -m unittest tests.test_text` |
+| `wk/__init__.py` (version only), `LICENSE` | none: read the diff |
 | `.github/workflows/`, `tests/test_toolkits.py` (what CI runs to decide what it tests; `nh refresh` reads this row) | the full run: `python -m unittest discover -s tests` on that sha (the PR's own green CI doesn't count) |

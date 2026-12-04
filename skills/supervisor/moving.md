@@ -18,6 +18,8 @@ Always the owner's, however small: merges, deploys and live writes, deletions, c
 ## Asking the owner
 **A new decision** gets a card below the block: the decision in one line; 2-3 options, recommended first and marked, each with what happens and how to undo it; what you do meanwhile. Use the app's end-of-turn buttons when available. Always record it, including one a builder stopped for: `nh question add <repo> <product> "<decision>" --options "A (recommended): <what happens>; undo: <how> | B: ..." --recommended "A" --pr N --piece P3`. Every question names its piece (a question about X's scope goes on piece X); only one about the whole list takes `--list-wide` instead. Tie an older open question with `nh question set <repo> <product> Q2 --piece P3` (or `--list-wide`). Record the owner's answer with `nh question answer` and say it on the PR. **New approvals** come as one numbered list: the change, the proof, the risk.
 
+**Buzz the phone** (PushNotification) once when something starts waiting on the owner (a decision, a merge or release yes, a blocker only they clear), in one line. Never for progress or a finished builder that needs nothing from them.
+
 ## The approved queue
 So that a merge waiting on the owner never stops the list, at a check-in the owner can approve an **ordered queue** of next pieces (the catch-up's order is a good start).
 - Each queued piece is a to-do with its **brief in its note** (`brief.md`) and the **files it will touch**: `nh piece set <repo> <product> P5 --files "wk/work.py,skills/" --after P3` (paths, folders ending in `/` or globs; `--files none` for work that touches no repo files; `--after`: the pieces whose merge it needs first).
