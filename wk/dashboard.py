@@ -26,7 +26,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import __version__, check, core, guard, settings, system, turns, upkeep, usage, work
+from . import __version__, check, core, guard, keepfresh, settings, system, turns, upkeep, usage, work
 from .core import KitError
 
 
@@ -305,6 +305,10 @@ def _view(s: dict, name: str, top: Path, fetch: bool, out: dict, prs_job: Future
             p["queue"] = work.queue_status(s, work.Repo(s, name), p["product"], prs=open_files)
         except KitError as exc:
             p["queue"] = {"items": [], "error": str(exc)}
+    try:  # keep-fresh's latest night, when it is on or has a log
+        out["signins"] = keepfresh.summary(work.Repo(s, name))
+    except (KitError, OSError):
+        out["signins"] = ""
     on_pieces = set()
     for p in out["products"]:
         for x in p["open"]:

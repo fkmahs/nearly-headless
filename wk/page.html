@@ -360,7 +360,7 @@ const listNode = (l, open) => { const b = l.open.filter(x => x.state === "buildi
     (l.sup ? link(l.sup, "open supervisor", "sub") : "") + `</div>` +
     `<ul>${body || `<li><div class="node sub">Nothing open.</div></li>`}</ul></li>`; };
 document.getElementById("tree").innerHTML = `<ul><li class="root open"><div class="node"><span class="label">Your work</span></div><ul>` +
-  repos.map(r => `<li class="repo open"><div class="node"><button class="toggle">${chev}<span class="label">${esc(r.client)}</span></button>${r.client !== r.name ? `<span class="sub">${esc(r.name)}</span>` : ""}</div><ul>` +
+  repos.map(r => `<li class="repo open"><div class="node"><button class="toggle">${chev}<span class="label">${esc(r.client)}</span></button>${r.client !== r.name ? `<span class="sub">${esc(r.name)}</span>` : ""}${r.signins ? `<span class="sub${/signed out:/.test(r.signins) ? " inbox" : ""}">${esc(r.signins)}</span>` : ""}</div><ul>` +
       r.sups.map(l => listNode(l, true)).join("") +
       (r.whole.length ? `<li class="open" id="whole-${esc(r.name)}"><div class="node"><span class="label" style="font-weight:600">Whole repo</span></div><ul>` +
         (r.rest.length ? `<li>${fixLine("repo-" + r.name, r.whole[0].list, r.rest)}</li>` : "") +

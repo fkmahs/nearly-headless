@@ -194,6 +194,22 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--at", default="", help="with --checked: when its read started, e.g. 2026-11-04T10:30+05:00 "
                                             "(no zone: local time)")
 
+    s = sub.add_parser("keepfresh", help="Keep work-site sign-ins fresh overnight, per repo (on, off, log; due and "
+                                         "record are for the scheduled run)",
+                       description="A scheduled run opens each site in the repo's lists' browser maps, checks it is "
+                                   "signed in and closes the tabs it opened (skills/supervisor/keepfresh.md). on/off: "
+                                   "switch it for a repo (off until switched on). log: one line per night. due: what "
+                                   "this run checks, or that it skips because another chat used Claude in Chrome a "
+                                   "moment ago (logged). record: one run's outcome. All of it is this laptop's own "
+                                   "state in the repo's Git folder, never committed.")
+    s.add_argument("action", choices=["on", "off", "log", "due", "record"])
+    s.add_argument("repo", nargs="?", help="the repo's name in this laptop's settings (log without it: every repo)")
+    s.add_argument("--fresh", nargs="+", default=[], help="record: the sites found signed in")
+    s.add_argument("--out", nargs="+", default=[], help="record: the sites signed out in every connected browser")
+    s.add_argument("--skipped", default="", help="record: why this run checked nothing (e.g. browser not connected)")
+    s.add_argument("--note", default="", help="record: one short line, e.g. a site signed in only in another browser")
+    s.add_argument("--nights", type=int, default=7, help="log: how many nights (default 7)")
+
     s = sub.add_parser("inbox", help="Messages routed to a list, each a link and one line (add, list, done, check)",
                        description="add: file a message for the list's supervisor; refused (exit 1) when its link "
                                    "is already filed in the repo. done: the supervisor handled it, so it is removed. "
@@ -512,6 +528,52 @@ def _channels(args, s):
     if "moved" in result:
         return result, "\n".join(head + [f"moved: {k} {v}" for k, v in result["moved"].items()])
     return result, "\n".join(head) + f"\n\n{result['text']}"
+
+
+def _keepfresh(args, s):
+    from . import keepfresh, work
+    if args.action == "due":
+        result = keepfresh.due(s)
+        if not result["repos"]:
+            return result, "Nothing to do: no repo has keep-fresh switched on. End the run."
+        if result["busy"]:
+            return result, f"Browser busy: {result['busy']}. Skipped and logged. End the run."
+        lines = [f"now: {result['now']}"]
+        for x in result["repos"]:
+            by = {}
+            for site in x["sites"]:
+                by.setdefault(site["browser"], []).append(site["site"])
+            lines += [f"{x['repo']}: {b}: {', '.join(hosts)}" for b, hosts in by.items()]
+            lines += [f"{x['repo']}: left out tonight, signed out everywhere at {t}: {h}"
+                      for h, t in x["left_out"].items()]
+            if not x["sites"]:
+                lines.append(f"{x['repo']}: nothing left to check tonight")
+        return result, "\n".join(lines)
+    if args.action == "log" and not args.repo:
+        names = list(s.get("repos") or {})
+    elif not args.repo:
+        raise KitError(f"nh keepfresh {args.action} needs the repo: nh keepfresh {args.action} <repo>")
+    else:
+        names = [args.repo]
+    if args.action in ("on", "off"):
+        result = keepfresh.switch(work.Repo(s, args.repo), args.action == "on")
+        said = ("switched on: the scheduled run checks its sites from its next run" if result["on"] else
+                "switched off" if result["changed"] else "already off")
+        return result, f"{args.repo}: keep-fresh {said}"
+    if args.action == "record":
+        result = keepfresh.record(work.Repo(s, args.repo), args.fresh, args.out, args.skipped, args.note)
+        return result, f"{args.repo}: recorded at {result['at']}"
+    data, lines = {}, []
+    for name in names:
+        r = work.Repo(s, name)
+        rows = keepfresh.nights(r, args.nights)
+        on = keepfresh.is_on(r)
+        if not (rows or on or args.repo):
+            continue
+        data[name] = {"on": on, "nights": rows}
+        lines.append(f"{name}: keep-fresh {'on' if on else 'off'}")
+        lines += [f"  {x}" for x in rows] or ["  no runs yet"]
+    return data, "\n".join(lines) or "No repo has keep-fresh switched on or a log"
 
 
 def _inbox(args, s):
@@ -865,6 +927,7 @@ def main(argv: list[str] | None = None) -> int:
                   else _product(args, s) if c == "product" else _piece(args, s) if c == "piece"
                   else _question(args, s) if c == "question" else _order(args, s) if c == "order"
                   else _channels(args, s) if c == "channels" else _browser(args, s) if c == "browser"
+                  else _keepfresh(args, s) if c == "keepfresh"
                   else _inbox(args, s) if c == "inbox" else _status(s) if c == "status" else _hours(args, s, cwd))
         if isinstance(result, tuple):  # (data, text): text unless --json
             data, text = result
