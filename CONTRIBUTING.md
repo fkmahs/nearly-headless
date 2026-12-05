@@ -31,6 +31,7 @@ nearly-headless stays generic: no client names, tickets, billing figures or pers
 | `wk/testmap.py` | `python -m unittest tests.test_testmap tests.test_turns` |
 | `wk-test.Dockerfile`, `wk/images/` (the Linux images `nh test` runs in; a changed file builds a new one) | `python -m unittest tests.test_testmap tests.test_work` |
 | `tests/test_<name>.py` | `python -m unittest tests.test_<name>` |
+| `toolkits/netsuite/signin.user.js`, `toolkits/netsuite/tests/signin_browser.js` (the sign-in userscript in a browser) | laptop only: `node toolkits/netsuite/tests/signin_browser.js` (needs Node and Playwright; see the file) |
 | `toolkits/<kit>/` | `python -m unittest discover -s toolkits/<kit>/tests` |
 | `skills/`, `docs/`, `apps/`, `*.md`, `templates/pull_request_template.md` (the kit's own text: word budget, the `nh` commands it names, no old `wk` name, reference files pointed to) | `python -m unittest tests.test_text` |
 | `wk/__init__.py` (version only), `LICENSE` | none: read the diff |
