@@ -74,7 +74,7 @@ py <nearly-headless>/toolkits/netsuite/query.py --env prod --file q.sql --out ou
 
 ## Sign-in with no agent
 
-NetSuite is **Path A** of the [sign-in guide](../signin/README.md): the rule, the safety limits shared by every site and the new-laptop checklist are there. This part keeps only what is NetSuite's own.
+NetSuite is **Path A** of the [sign-in guide](../../docs/signin.md): the rule, the safety limits shared by every site and the new-laptop checklist are there. This part keeps only what is NetSuite's own.
 
 The laptop's password manager fills NetSuite's login page on page load and copies the account's 6-digit code to the clipboard as it does. The userscript `signin.user.js`, in Tampermonkey, does the two clicks that are left:
 

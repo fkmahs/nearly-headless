@@ -1,6 +1,6 @@
-# Sign-in toolkit
+# Signing in to work sites
 
-Signing in to work sites with no agent: a small script in the browser clicks the buttons, the laptop fills in the secrets. Each site's own details are in its toolkit: [NetSuite](../netsuite/README.md#sign-in-with-no-agent), [Celigo](../celigo/README.md#sign-in-with-no-agent).
+Signing in to work sites with no agent: a small script in the browser clicks the buttons, the laptop fills in the secrets. Each site's own details are in its toolkit: [NetSuite](../toolkits/netsuite/README.md#sign-in-with-no-agent), [Celigo](../toolkits/celigo/README.md#sign-in-with-no-agent).
 
 ## The rule
 

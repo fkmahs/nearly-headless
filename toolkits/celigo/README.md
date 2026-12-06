@@ -8,7 +8,7 @@ Optional. For a laptop that signs in to Celigo's integrator.io with an email and
 
 ## Sign-in with no agent
 
-integrator.io is **Path B** of the [sign-in guide](../signin/README.md): the rule, the safety limits shared by every site and the new-laptop checklist are there. This part keeps only what is integrator.io's own.
+integrator.io is **Path B** of the [sign-in guide](../../docs/signin.md): the rule, the safety limits shared by every site and the new-laptop checklist are there. This part keeps only what is integrator.io's own.
 
 integrator.io asks for the email, then the password, on two steps, which the password manager's fill on page load can't do. So this script fills both itself, from a secrets file on the laptop. That file sits outside the password manager, so any program running as you could read it: use it only for a login that can't be linked to a Google or SSO account.
 
