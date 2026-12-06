@@ -24,6 +24,8 @@ Secrets never live in a repo or in nearly-headless. For each repo:
 2. Restore that `.env` from your password manager into the repo's main folder. One `.env` there serves all its worktrees.
 3. If the repo's AGENTS.md says it uses the NetSuite toolkit, follow the `.env` part of [its setup guide](../toolkits/netsuite/README.md), and check it with `python3 <kit>/toolkits/netsuite/query.py --env sb --check` from the repo's folder.
 
+To sign in to work sites with no agent, follow the new-laptop checklist in the [sign-in guide](../toolkits/signin/README.md).
+
 If you bill with the [invoicing toolkit](../toolkits/invoicing/README.md), restore your billing profile to the path its README gives.
 
 ## 4. Check, then restart your supervisors
