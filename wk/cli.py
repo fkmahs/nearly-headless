@@ -212,15 +212,19 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--from-maps", action="store_true", help="site add: every site in the repo's lists' browser maps")
     s.add_argument("--nights", type=int, default=7, help="log: how many nights (default 7)")
 
-    s = sub.add_parser("login", help="NetSuite sign-in with no agent: install the sign-in userscript, or open an "
-                                     "account's login page (install, <account>)",
+    s = sub.add_parser("login", help="Sign-in with no agent: install a sign-in userscript, or open a NetSuite "
+                                     "account's login page (install [celigo], <account>)",
                        description="The userscript (toolkits/netsuite/signin.user.js, in Tampermonkey) finishes "
                                    "NetSuite's sign-in in Chrome once the password manager fills it: Log In once, then "
                                    "the 6-digit code from the clipboard and Submit once, then it stops "
                                    "(toolkits/netsuite/README.md). install: open its install page in Chrome. <account>: "
                                    "open that account's login page, as named under [netsuite.logins] in this laptop's "
-                                   "settings (never committed). Without either: list the accounts.")
+                                   "settings (never committed). Without either: list the accounts. install celigo: "
+                                   "write integrator.io's sign-in userscript on this laptop, reading the secrets file "
+                                   "beside the settings file (created empty if missing, never overwritten or printed), "
+                                   "and open it in Chrome to install (toolkits/celigo/README.md).")
     s.add_argument("account", nargs="?", default="", help="install, or an account's name under [netsuite.logins]")
+    s.add_argument("software", nargs="?", default="", help="install only: celigo for integrator.io's sign-in")
 
     s = sub.add_parser("inbox", help="Messages routed to a list, each a link and one line (add, list, done, check)",
                        description="add: file a message for the list's supervisor; refused (exit 1) when its link "
@@ -620,9 +624,84 @@ def open_in_chrome(url: str, profile: str = "") -> None:
                      creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
-def _login(args, s):
+# Sign-in userscripts that read their secrets from a file on this laptop. The kit holds only a template; `nh login
+# install <software>` writes the installed copy beside the settings file, with the secrets file's place filled in.
+LOCAL_SIGNINS = {"celigo": {"template": "toolkits/celigo/signin.user.js", "keys": ("CELIGO_EMAIL", "CELIGO_PASSWORD"),
+                            "name": "integrator.io"}}
+SECRETS_PLACE = "__NH_SECRETS_FILE_URL__"
+
+
+def private_to_me(path: Path) -> bool:
+    """Windows: only the current user may open the file (icacls, inheritance removed). Elsewhere: owner-only mode.
+    True when done. Changes nothing but that file's permissions."""
+    import subprocess
+    if os.name != "nt":
+        try:
+            path.chmod(0o600)
+            return True
+        except OSError:
+            return False
+    user = os.environ.get("USERNAME") or ""
+    if not user:
+        return False
+    who = f"{os.environ['USERDOMAIN']}\\{user}" if os.environ.get("USERDOMAIN") else user
+    done = subprocess.run(["icacls", str(path), "/inheritance:r", "/grant:r", f"{who}:F"], capture_output=True,
+                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    return done.returncode == 0
+
+
+def install_local_signin(software: str, home: Path) -> dict:
+    """Write <home>/userscripts/<software>-signin.user.js from the kit's template, reading <home>/secrets/<software>.env.
+    The secrets file is created with empty values only when missing, never overwritten, and never printed: only
+    whether every value is filled in is said."""
+    spec = LOCAL_SIGNINS.get(software)
+    if not spec:
+        raise KitError(f"no sign-in userscript for '{software}' (known: {', '.join(sorted(LOCAL_SIGNINS))})")
+    home = Path(home).resolve()
+    if any((p / ".git").exists() for p in [home, *home.parents]):
+        raise KitError(f"{home} is inside a git repo; the secrets file must live outside every repo. Nothing written")
+    secrets = home / "secrets" / f"{software}.env"
+    created = False
+    if not secrets.exists():
+        secrets.parent.mkdir(parents=True, exist_ok=True)
+        lines = [f"# {spec['name']} sign-in for the nh userscript (nh login install {software}). Fill in each value",
+                 "# after the =, with no quotes. Never commit, copy or share this file."]
+        with open(secrets, "x", encoding="utf-8", newline="\n") as f:  # "x": never overwrites
+            f.write("\n".join(lines + [f"{k}=" for k in spec["keys"]]) + "\n")
+        created = True
+    private = private_to_me(secrets)
+    template = (Path(__file__).resolve().parents[1] / spec["template"]).read_text(encoding="utf-8")
+    if template.count(SECRETS_PLACE) != 1:
+        raise KitError(f"{spec['template']} must name {SECRETS_PLACE} exactly once; nothing written")
+    script = home / "userscripts" / f"{software}-signin.user.js"
+    script.parent.mkdir(parents=True, exist_ok=True)
+    script.write_text(template.replace(SECRETS_PLACE, secrets.as_uri()), encoding="utf-8", newline="\n")
+    values = {}
+    for line in secrets.read_text(encoding="utf-8", errors="replace").splitlines():
+        key, eq, value = line.partition("=")
+        if eq and not key.strip().startswith("#"):
+            values[key.strip()] = bool(value.strip())
+    return {"script": str(script), "secrets": str(secrets), "created": created, "private": private,
+            "filled": all(values.get(k) for k in spec["keys"])}
+
+
+def _login(args, s, where: Path):
     ns = s.get("netsuite") or {}
     logins, profile = ns.get("logins") or {}, str(ns.get("chrome_profile") or "")
+    if args.account == "install" and args.software:
+        r = install_local_signin(args.software, where.parent)
+        open_in_chrome(Path(r["script"]).as_uri(), str((s.get(args.software) or {}).get("chrome_profile") or ""))
+        return r, "\n".join([
+            f"Wrote the sign-in userscript: {r['script']}",
+            f"Secrets file: {r['secrets']} ("
+            + ("created with empty values; " if r["created"] else "kept as it was; ")
+            + ("only you can open it" if r["private"] else "could not limit it to you") + ")",
+            "Opened the userscript in Chrome: click Install in Tampermonkey (or Reinstall).",
+            "It never updates itself: run this command again after an nh update to regenerate it.",
+            "Every value in the secrets file is filled in." if r["filled"] else
+            "Fill in the secrets file yourself (an editor, not an agent); until then the userscript does nothing."])
+    if args.software:
+        raise KitError("only install takes a software name: nh login install celigo")
     if args.account == "install":
         open_in_chrome(SIGNIN_SCRIPT, profile)
         return {"opened": SIGNIN_SCRIPT}, (f"Opened the sign-in userscript in Chrome: click Install in Tampermonkey "
@@ -994,7 +1073,7 @@ def main(argv: list[str] | None = None) -> int:
                   else _question(args, s) if c == "question" else _order(args, s) if c == "order"
                   else _channels(args, s) if c == "channels" else _browser(args, s) if c == "browser"
                   else _keepfresh(args, s) if c == "keepfresh"
-                  else _login(args, s) if c == "login"
+                  else _login(args, s, where) if c == "login"
                   else _inbox(args, s) if c == "inbox" else _status(s) if c == "status" else _hours(args, s, cwd))
         if isinstance(result, tuple):  # (data, text): text unless --json
             data, text = result
