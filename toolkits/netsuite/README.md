@@ -74,7 +74,7 @@ py <nearly-headless>/toolkits/netsuite/query.py --env prod --file q.sql --out ou
 
 ## Sign-in with no agent
 
-**The rule for every sign-in script:** filling is always the owner's password manager, never an agent or a script; a script only clicks buttons, and agents stay out of sign-in. The one exception is the two-factor code: the password manager can't fill it on page load, so this script pastes the code the password manager itself copied (below). One click-only script per software, each built like this one.
+**The rule for every sign-in script:** filling is always the owner's password manager, never an agent or a script; a script only clicks buttons, and agents stay out of sign-in. The one exception is the two-factor code: the password manager can't fill it on page load, so this script pastes the code the password manager itself copied (below). One click-only script per software, each built like this one. The other exception is a login the owner chose to keep in a local secrets file because no password manager fill works for it: the [Celigo sign-in](../celigo/README.md#sign-in-with-no-agent) fills from that file.
 
 For a laptop whose password manager (Bitwarden, say) fills NetSuite's login page on page load and copies the account's 6-digit code to the clipboard as it does. The userscript `signin.user.js`, in Tampermonkey, does the two clicks that are left, inside Chrome, with no agent and no judgment:
 
