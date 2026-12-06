@@ -84,7 +84,9 @@ For a laptop whose password manager (Bitwarden, say) fills NetSuite's login page
 Then it stops. No retries: if the clipboard isn't exactly 6 digits, the page shows an error, or the same step already ran in that tab in the last 2 minutes (a failed sign-in reloads the page), it does nothing and leaves the page to you, since repeated tries risk a lockout.
 The one exception: it reloads an unfilled login page up to 3 times (the password manager's fill on page load is flaky); a reload submits nothing, and never happens after an error, after Log In was clicked, or on the two-factor page.
 
-Each run says why it stopped, with no secrets: one console line such as `nh signin: 2fa left: no code field (2 inputs, 0 code-like)`, and the same words in the page's `data-nh-signin` attribute (on `<html>`; Inspect shows it). Fixed words and small counts only: never a field's value, the clipboard or the code.
+Each run says why it stopped, in plain words and with no secrets: a small note in the bottom right corner of the page for about 20 seconds (a click closes it), such as `nh sign-in: code not in clipboard, paste it yourself`, plus the same words in one console line and in the page's `data-nh-signin` attribute (on `<html>`). Fixed words and small counts only: never a field's value, the clipboard or the code.
+
+On any signed-in NetSuite page it clears its marks for that tab, so signing out and back in (or a duplicated tab) starts fresh. A failed sign-in never reaches a signed-in page, so the marks still stop a loop.
 
 What it never does: run anywhere but `https://netsuite.com` or a host ending in `.netsuite.com` (its `@match` lines, and again in its code by exact host suffix); read the password beyond checking the field isn't empty; keep, log, send or show the password or the code; read the clipboard on any page but the two-factor one; make a network call (`@grant none`, no `@connect`). It holds no account addresses or credentials: the password manager stays the only source.
 

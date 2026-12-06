@@ -107,10 +107,27 @@ async function drive(p, guard = "() => true") {
   if (why !== "not here") {
     assert.strictEqual(said, why, "the page attribute says why");
     assert.ok(p.logs.includes(`nh signin: ${why}`), "one console line says why");
+    const n = await noteOn(p);
+    assert.strictEqual(n.text, `nh sign-in: ${why}`, "the note in the corner says the same");
+    assert.strictEqual(n.covers, 0, "the note covers no field, button or link");
   }
   safe(p);
   return why;
 }
+
+// The note the script shows: its text, and how many fields, buttons or links it overlaps.
+const noteOn = (p) => p.evaluate(() => {
+  const box = document.getElementById("nh-signin-note");
+  if (!box) {
+    return {text: null, covers: 0};
+  }
+  const r = box.getBoundingClientRect();
+  const covers = [...document.querySelectorAll("input, button, select, textarea, a, label")].filter((e) => {
+    const q = e.getBoundingClientRect();
+    return q.width > 0 && q.left < r.right && q.right > r.left && q.top < r.bottom && q.bottom > r.top;
+  }).length;
+  return {text: box.textContent, covers};
+});
 
 // What the script says never holds the clipboard, the code or any run of digits (only small counts).
 function safe(p) {
@@ -173,7 +190,7 @@ function loginPage({fillOn = 0, emailOnly = false, error = ""} = {}) {
 
 // The userscript as installed, run on every load of one tab (reloads included) once the page is parsed. Returns how
 // often the page was loaded, what the script said in the console and in the page at the end, and the submits.
-async function loads(html, ms = 48000, before = null, url = LOGIN_URL) {
+async function loads(html, ms = 60000, before = null, url = LOGIN_URL) {
   const context = await browser.newContext();
   let hits = 0;
   await context.route("**/*", (route) => {
@@ -211,6 +228,8 @@ async function test(name, fn) {
 }
 
 const HOST = "https://system.netsuite.com";
+const SIGNED_IN_URL = `${HOST}/app/center/card.nl?sc=-29`;
+const GAVE_UP = "password manager didn't fill the page after 3 reloads, sign in yourself";
 const LOGIN_URL = `${HOST}/pages/customerlogin.jsp`;
 const TWO_FA_URL = `${HOST}/app/login/secure/twofactor.nl`;
 const CHALLENGE_URL = "https://1234567.app.netsuite.com/app/login/secure/loginchallenge/entry.nl?src_dc=x&whence=";
@@ -242,54 +261,102 @@ const CHALLENGE_URL = "https://1234567.app.netsuite.com/app/login/secure/loginch
     test("reload: a login page that stays empty reloads exactly 3 times, then stops and says why", async () => {
       const r = await loads(loginPage());
       assert.strictEqual(r.hits, 4, "the first load and 3 reloads");
-      assert.deepStrictEqual(r.lines, ["(reload 1 of 3)", "(reload 2 of 3)", "(reload 3 of 3)", ", gave up after 3 reloads"]
-        .map((t) => `nh signin: login left: fields still empty${t.startsWith(",") ? "" : " "}${t}`));
-      assert.strictEqual(r.said, "login left: fields still empty, gave up after 3 reloads");
+      assert.deepStrictEqual(r.lines, [1, 2, 3].map((n) => `nh signin: waiting for the password manager (reload ${n} of 3)`)
+        .concat([`nh signin: ${GAVE_UP}`]));
+      assert.strictEqual(r.said, GAVE_UP);
       assert.strictEqual(r.submits, 0);
     }),
     test("reload: only the email filled also reloads, and the same 3 times", async () => {
       const r = await loads(loginPage({fillOn: 1, emailOnly: true}));
       assert.strictEqual(r.hits, 4);
-      assert.strictEqual(r.said, "login left: fields still empty, gave up after 3 reloads");
+      assert.strictEqual(r.said, GAVE_UP);
       assert.strictEqual(r.submits, 0);
     }),
     test("reload: filled on the 2nd load, so Log In is clicked once and nothing reloads after", async () => {
       const r = await loads(loginPage({fillOn: 2}), 30000);
       assert.strictEqual(r.hits, 2);
-      assert.deepStrictEqual(r.lines, ["nh signin: login left: fields still empty (reload 1 of 3)",
-        "nh signin: login clicked"]);
+      assert.deepStrictEqual(r.lines, ["nh signin: waiting for the password manager (reload 1 of 3)",
+        "nh signin: clicked Log In"]);
       assert.strictEqual(r.submits, 1);
     }),
     test("reload: an error on the page, so no reload and no click", async () => {
       const r = await loads(loginPage({error: "Invalid email or password"}), 15000);
       assert.strictEqual(r.hits, 1);
-      assert.strictEqual(r.said, "login left: error message on page");
+      assert.strictEqual(r.said, "error message on the page, sign in yourself");
       assert.strictEqual(r.submits, 0);
     }),
     test("reload: after Log In was clicked in this tab, an empty login page never reloads", async () => {
       const r = await loads(loginPage(), 15000, () => sessionStorage.setItem("nh-signin-login", String(Date.now())));
       assert.strictEqual(r.hits, 1);
-      assert.strictEqual(r.said, "login left: already done in this tab");
+      assert.strictEqual(r.said, "already tried in this tab, sign in yourself");
     }),
     test("reload: the two-factor page never reloads, even with no code field found", async () => {
       const r = await loads(challenge({field: ""}), 15000, null, CHALLENGE_URL);
       assert.strictEqual(r.hits, 1);
-      assert.strictEqual(r.said, "2fa left: no code field (0 inputs, 0 code-like)");
+      assert.strictEqual(r.said, "no code field (0 inputs, 0 code-like), enter the code yourself");
       assert.strictEqual(r.submits, 0);
     }),
     test("reload: filled but the Log In button stays disabled, so no click and no reload", async () => {
       const html = loginPage({fillOn: 1}).replace("b.disabled = !(", "b.disabled = true || !(");
       const r = await loads(html, 15000);
       assert.strictEqual(r.hits, 1);
-      assert.strictEqual(r.said, "login left: Log In button stays disabled");
+      assert.strictEqual(r.said, "Log In button stays disabled, sign in yourself");
       assert.strictEqual(r.submits, 0);
+    }),
+    test("note: it goes away by itself after about 20 seconds", async () => {
+      const p = await page(LOGIN_URL, LOGIN);
+      await fill(p);
+      await asInstalled(p);
+      assert.strictEqual((await noteOn(p)).text, "nh sign-in: clicked Log In");
+      await p.waitForTimeout(20000);
+      assert.strictEqual((await noteOn(p)).text, null);
+      await p.done();
+    }),
+    test("duplicated tab: copied marks stop it, a signed-in page clears them, then after sign-out login works", async () => {
+      const context = await browser.newContext();
+      const pages = {[LOGIN_URL]: loginPage({fillOn: 1}), [SIGNED_IN_URL]: "<!doctype html><html><body><h1>Home</h1></body></html>"};
+      await context.route("**/*", (route) => {
+        const html = pages[route.request().url()];
+        return html ? route.fulfill({status: 200, contentType: "text/html", body: html}) : route.abort();
+      });
+      await context.addInitScript({content: `addEventListener("DOMContentLoaded", () => {
+${SCRIPT}
+});`});
+      const said = (t) => t.evaluate(() => document.documentElement.dataset.nhSignin || "");
+      const submits = (t) => t.evaluate(() => Number(sessionStorage.getItem("submits") || 0));
+      const a = await context.newPage();  // the first tab signs in
+      await a.goto(LOGIN_URL);
+      await a.waitForTimeout(1500);
+      assert.strictEqual(await said(a), "clicked Log In");
+      const copied = await a.evaluate(() => JSON.stringify(Object.assign({}, sessionStorage)));
+      const b = await context.newPage();  // the duplicate: Chrome copies the tab's sessionStorage
+      await b.addInitScript((kept) => {
+        if (!sessionStorage.getItem("copied")) {
+          sessionStorage.setItem("copied", "1");
+          for (const [k, v] of Object.entries(JSON.parse(kept))) {
+            sessionStorage.setItem(k, v);
+          }
+        }
+      }, copied);
+      await b.goto(LOGIN_URL);  // signed out, refreshed while the copied mark holds: it does nothing, and says so
+      await b.waitForTimeout(1500);
+      assert.strictEqual(await said(b), "already tried in this tab, sign in yourself");
+      await b.goto(SIGNED_IN_URL);  // signed in: the marks go
+      await b.waitForTimeout(500);
+      assert.strictEqual(await b.evaluate(() => Object.keys(sessionStorage).filter((k) => k.startsWith("nh-signin")).length), 0);
+      assert.strictEqual(await said(b), "");
+      await b.goto(LOGIN_URL);  // signed out again: login works
+      await b.waitForTimeout(1500);
+      assert.strictEqual(await said(b), "clicked Log In");
+      assert.strictEqual(await submits(b), 2, "the copied submit and this one");
+      await context.close();
     }),
   ]);
 
   await test("login: both fields filled, so Log In is clicked once and the clipboard is never read", async () => {
     const p = await page(LOGIN_URL, LOGIN, {clipboard: "123456"});
     await fill(p);
-    assert.strictEqual(await drive(p), "login clicked");
+    assert.strictEqual(await drive(p), "clicked Log In");
     await p.waitForTimeout(1000);
     const s = await state(p);
     assert.strictEqual(s.submits, 1);
@@ -300,7 +367,7 @@ const CHALLENGE_URL = "https://1234567.app.netsuite.com/app/login/secure/loginch
   await test("login: fields filled two seconds after load, so it waits and clicks once", async () => {
     const p = await page(LOGIN_URL, LOGIN);
     setTimeout(() => fill(p), 2000);
-    assert.strictEqual(await drive(p), "login clicked");
+    assert.strictEqual(await drive(p), "clicked Log In");
     assert.strictEqual((await state(p)).submits, 1);
     await p.done();
   });
@@ -308,10 +375,10 @@ const CHALLENGE_URL = "https://1234567.app.netsuite.com/app/login/secure/loginch
   await test("login: the same tab again within 2 minutes (a failed sign-in reloads), so no second click", async () => {
     const p = await page(LOGIN_URL, LOGIN);
     await fill(p);
-    assert.strictEqual(await drive(p), "login clicked");
+    assert.strictEqual(await drive(p), "clicked Log In");
     await p.reload();
     await fill(p);
-    assert.strictEqual(await drive(p), "login left: already done in this tab");
+    assert.strictEqual(await drive(p), "already tried in this tab, sign in yourself");
     assert.strictEqual((await state(p)).submits, 0);
     await p.done();
   });
@@ -322,7 +389,7 @@ const CHALLENGE_URL = "https://1234567.app.netsuite.com/app/login/secure/loginch
       document.getElementById("msg").textContent = "You have entered an invalid email address or password.";
     });
     await fill(p);
-    assert.strictEqual(await drive(p), "login left: error message on page");
+    assert.strictEqual(await drive(p), "error message on the page, sign in yourself");
     assert.strictEqual((await state(p)).submits, 0);
     await p.done();
   });
@@ -331,7 +398,7 @@ const CHALLENGE_URL = "https://1234567.app.netsuite.com/app/login/secure/loginch
     await test(`fill-2fa: clipboard ${JSON.stringify(clip)} is not exactly 6 digits, so nothing is filled or submitted`,
       async () => {
         const p = await page(TWO_FA_URL, twoFactor(), {clipboard: clip});
-        assert.strictEqual(await drive(p), "2fa left: clipboard is not 6 digits");
+        assert.strictEqual(await drive(p), "code not in clipboard, paste it yourself");
         assert.deepStrictEqual(await state(p), {submits: 0, reads: 1, code: "", trusted: false});
         await p.done();
       });
@@ -339,7 +406,7 @@ const CHALLENGE_URL = "https://1234567.app.netsuite.com/app/login/secure/loginch
 
   await test("fill-2fa: clipboard of 6 digits, so it fills the code, ticks trust and submits once", async () => {
     const p = await page(TWO_FA_URL, twoFactor(), {clipboard: "042137"});
-    assert.strictEqual(await drive(p), "2fa submitted");
+    assert.strictEqual(await drive(p), "submitted the code, trusted this device");
     await p.waitForTimeout(1000);
     assert.deepStrictEqual(await state(p), {submits: 1, reads: 1, code: "042137", trusted: true});
     await p.done();
@@ -347,24 +414,24 @@ const CHALLENGE_URL = "https://1234567.app.netsuite.com/app/login/secure/loginch
 
   await test("fill-2fa: a styled trust box (box hidden, label shown) is ticked through its label", async () => {
     const p = await page(TWO_FA_URL, twoFactor({styled: true}), {clipboard: "042137"});
-    assert.strictEqual(await drive(p), "2fa submitted");
+    assert.strictEqual(await drive(p), "submitted the code, trusted this device");
     assert.deepStrictEqual(await state(p), {submits: 1, reads: 1, code: "042137", trusted: true});
     await p.done();
   });
 
   await test("fill-2fa: an error on the page, so the clipboard isn't read and nothing is submitted", async () => {
     const p = await page(TWO_FA_URL, twoFactor({error: "The code you entered is incorrect."}), {clipboard: "042137"});
-    assert.strictEqual(await drive(p), "2fa left: error message on page");
+    assert.strictEqual(await drive(p), "error message on the page, enter the code yourself");
     assert.deepStrictEqual(await state(p), {submits: 0, reads: 0, code: "", trusted: false});
     await p.done();
   });
 
   await test("fill-2fa: the same tab again within 2 minutes, so no second read or submit", async () => {
     const p = await page(TWO_FA_URL, twoFactor(), {clipboard: "042137"});
-    assert.strictEqual(await drive(p), "2fa submitted");
+    assert.strictEqual(await drive(p), "submitted the code, trusted this device");
     await p.reload();
     await p.evaluate(() => { window.__reads = 0; });
-    assert.strictEqual(await drive(p), "2fa left: already done in this tab");
+    assert.strictEqual(await drive(p), "already tried the code in this tab, enter it yourself");
     assert.strictEqual((await state(p)).submits, 0);
     await p.done();
   });
@@ -372,7 +439,7 @@ const CHALLENGE_URL = "https://1234567.app.netsuite.com/app/login/secure/loginch
   await test("challenge page: a masked code field with no label, a Submit button, harmless error-ish markup: submits",
     async () => {
       const p = await page(CHALLENGE_URL, challenge(), {clipboard: "987654"});
-      assert.strictEqual(await drive(p), "2fa submitted");
+      assert.strictEqual(await drive(p), "submitted the code, trusted this device");
       assert.deepStrictEqual(await state(p), {submits: 1, reads: 1, code: "987654", trusted: true});
       await p.done();
     });
@@ -380,21 +447,21 @@ const CHALLENGE_URL = "https://1234567.app.netsuite.com/app/login/secure/loginch
   await test("challenge page: a numeric field and a Verify button: submits", async () => {
     const p = await page(CHALLENGE_URL, challenge({field: '<input id="uif56" type="tel" inputmode="numeric">',
       go: "Verify"}), {clipboard: "987654"});
-    assert.strictEqual(await drive(p), "2fa submitted");
+    assert.strictEqual(await drive(p), "submitted the code, trusted this device");
     assert.strictEqual((await state(p)).submits, 1);
     await p.done();
   });
 
   await test("challenge page: a button with other words is still the form's one submit button", async () => {
     const p = await page(CHALLENGE_URL, challenge({go: "Go"}), {clipboard: "987654"});
-    assert.strictEqual(await drive(p), "2fa submitted");
+    assert.strictEqual(await drive(p), "submitted the code, trusted this device");
     await p.done();
   });
 
   await test("challenge page: two unlabelled fields, so it says why and does nothing", async () => {
     const two = '<input type="text"><input type="text">';
     const p = await page(CHALLENGE_URL, challenge({field: two}), {clipboard: "987654"});
-    assert.strictEqual(await drive(p), "2fa left: no code field (2 inputs, 0 code-like)");
+    assert.strictEqual(await drive(p), "no code field (2 inputs, 0 code-like), enter the code yourself");
     assert.strictEqual((await state(p)).reads, 0);
     await p.done();
   });
@@ -402,7 +469,7 @@ const CHALLENGE_URL = "https://1234567.app.netsuite.com/app/login/secure/loginch
   await test("challenge page: an error in the form, so the clipboard isn't read", async () => {
     const p = await page(CHALLENGE_URL, challenge({inForm: "<span>The code is incorrect.</span>"}),
       {clipboard: "987654"});
-    assert.strictEqual(await drive(p), "2fa left: error words in the form");
+    assert.strictEqual(await drive(p), "error words in the form, enter the code yourself");
     assert.deepStrictEqual(await state(p), {submits: 0, reads: 0, code: "", trusted: false});
     await p.done();
   });
@@ -410,7 +477,7 @@ const CHALLENGE_URL = "https://1234567.app.netsuite.com/app/login/secure/loginch
   await test("challenge page: a visible alert, so the clipboard isn't read", async () => {
     const p = await page(CHALLENGE_URL, challenge({extra: '<div role="alert">Too many attempts.</div>'}),
       {clipboard: "987654"});
-    assert.strictEqual(await drive(p), "2fa left: error message on page");
+    assert.strictEqual(await drive(p), "error message on the page, enter the code yourself");
     assert.strictEqual((await state(p)).reads, 0);
     await p.done();
   });
@@ -418,7 +485,7 @@ const CHALLENGE_URL = "https://1234567.app.netsuite.com/app/login/secure/loginch
   for (const clip of ["98765", "9876543", "98 7654", "abcdef"]) {
     await test(`challenge page: clipboard ${JSON.stringify(clip)}: says why, never the clipboard`, async () => {
       const p = await page(CHALLENGE_URL, challenge(), {clipboard: clip});
-      assert.strictEqual(await drive(p), "2fa left: clipboard is not 6 digits");
+      assert.strictEqual(await drive(p), "code not in clipboard, paste it yourself");
       assert.strictEqual((await state(p)).code, "");
       await p.done();
     });
@@ -439,14 +506,29 @@ const CHALLENGE_URL = "https://1234567.app.netsuite.com/app/login/secure/loginch
 
   await test("challenge page as read live: type=button Submit outside a form, no trust box: submits once", async () => {
     const p = await page(CHALLENGE_URL, REAL, {clipboard: "987654"});
-    assert.strictEqual(await drive(p), "2fa submitted (no trust box)");
+    assert.strictEqual(await drive(p), "submitted the code");
     assert.deepStrictEqual(await realState(p), {submits: 1, reads: 1, code: "987654"});
+    await p.done();
+  });
+
+  await test("challenge page as read live: the clipboard holds an address, not a code: the note says so", async () => {
+    const p = await page(CHALLENGE_URL, REAL, {clipboard: "https://example.com/copied"});
+    assert.strictEqual(await drive(p), "code not in clipboard, paste it yourself");
+    assert.deepStrictEqual(await realState(p), {submits: 0, reads: 1, code: ""});
+    await p.done();
+  });
+
+  await test("note: a click closes it", async () => {
+    const p = await page(CHALLENGE_URL, REAL, {clipboard: "not a code"});
+    await drive(p);
+    await p.click("#nh-signin-note");
+    assert.strictEqual((await noteOn(p)).text, null);
     await p.done();
   });
 
   await test("as installed: the page as read live submits once", async () => {
     const p = await page(CHALLENGE_URL, REAL, {clipboard: "987654"});
-    assert.strictEqual(await asInstalled(p), "2fa submitted (no trust box)");
+    assert.strictEqual(await asInstalled(p), "submitted the code");
     assert.strictEqual((await realState(p)).submits, 1);
     await p.done();
   });
@@ -456,14 +538,14 @@ const CHALLENGE_URL = "https://1234567.app.netsuite.com/app/login/secure/loginch
       '<button id="uif12" type="submit" aria-label="Log In">Log In</button>');
     const p = await page(LOGIN_URL, html);
     await fill(p);
-    assert.strictEqual(await drive(p), "login clicked");
+    assert.strictEqual(await drive(p), "clicked Log In");
     assert.strictEqual((await state(p)).submits, 1);
     await p.done();
   });
 
   await test("as installed: the challenge page submits once and says so in the page", async () => {
     const p = await page(CHALLENGE_URL, challenge(), {clipboard: "987654"});
-    assert.strictEqual(await asInstalled(p), "2fa submitted");
+    assert.strictEqual(await asInstalled(p), "submitted the code, trusted this device");
     assert.strictEqual((await state(p)).submits, 1);
     await p.done();
   });

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         nh: NetSuite sign-in
 // @namespace    nearly-headless
-// @version      1.2.0
+// @version      1.3.0
 // @description  After the password manager fills NetSuite's sign-in page (reloading an unfilled one up to 3 times): clicks Log In once, then on the two-factor page pastes a 6-digit code from the clipboard, ticks "trust this device" and submits once. Then stops.
 // @match        https://netsuite.com/*
 // @match        https://*.netsuite.com/*
@@ -22,8 +22,11 @@
 //             "trust this device" if it is there, submit once
 // It never reads the password beyond checking the field isn't empty, never keeps, logs, sends or shows the password
 // or the code, reads the clipboard only on the two-factor page, and makes no network calls.
-// Each run says why it stopped, in one console line ("nh signin: 2fa left: no code field (3 inputs)") and in the
-// page's data-nh-signin attribute: fixed words and small counts only, never a value, the clipboard or the code.
+// Each run says why it stopped, in plain words: in a small note in the page's corner for about 20 seconds ("nh sign-in:
+// code not in clipboard, paste it yourself"), in one console line and in the page's data-nh-signin attribute. Fixed
+// words and small counts only, never a value, the clipboard or the code.
+// On a signed-in NetSuite page (any page outside the sign-in pages) it clears its marks for the tab, so a sign-out
+// after a sign-in starts fresh; a failed sign-in never reaches such a page, so the marks still stop a loop.
 (function (win) {
   "use strict";
 
@@ -33,8 +36,10 @@
   var MARK = "nh-signin-";  // sessionStorage key prefix: holds only the time a step was done, or a reload count
   var MAX_RELOADS = 3;  // an unfilled login page is reloaded at most this often per tab ...
   var RELOAD_MS = 300000;  // ... within this long of the first reload
-  var EMPTY = "login left: fields still empty";
-  var DISABLED = "login left: Log In button stays disabled";
+  var EMPTY = "waiting for the password manager";
+  var DISABLED = "Log In button stays disabled, sign in yourself";
+  var NOTE_MS = 20000;  // how long the note stays in the corner
+  var RELOAD_DELAY_MS = 2000;  // so the note can be read before a reload
 
   // Runs only on https pages of netsuite.com or a host ending in .netsuite.com. Never "contains".
   function allowed(protocol, hostname) {
@@ -76,7 +81,7 @@
         return named && !b.querySelector("input, button, select, textarea") && b.textContent.trim().length > 0;
       });
     if (boxes.length) {
-      return "error message on page";
+      return "error message on the page";
     }
     var form = near && (near.form || near.parentElement);
     return form && ERROR_TEXT.test(form.innerText || "") ? "error words in the form" : "";
@@ -195,10 +200,10 @@
   function login(doc, f) {
     var error = errorShown(doc, f.password);
     if (error) {
-      return "login left: " + error;
+      return error + ", sign in yourself";
     }
     if (doneRecently("login")) {
-      return "login left: already done in this tab";
+      return "already tried in this tab, sign in yourself";
     }
     if (!(f.email.value.length > 0 && f.password.value.length > 0)) {
       return EMPTY;
@@ -207,31 +212,31 @@
       return DISABLED;
     }
     if (!markDone("login")) {
-      return "login left: no tab storage";
+      return "no tab storage, sign in yourself";
     }
     f.go.click();
-    return "login clicked";
+    return "clicked Log In";
   }
 
   // fill-2fa: one clipboard read; exactly 6 digits, or nothing.
   function fill2fa(doc, f) {
     var error = errorShown(doc, f.code);
     if (error) {
-      return Promise.resolve("2fa left: " + error);
+      return Promise.resolve(error + ", enter the code yourself");
     }
     if (doneRecently("2fa")) {
-      return Promise.resolve("2fa left: already done in this tab");
+      return Promise.resolve("already tried the code in this tab, enter it yourself");
     }
     if (!markDone("2fa")) {
-      return Promise.resolve("2fa left: no tab storage");
+      return Promise.resolve("no tab storage, enter the code yourself");
     }
     return focused(doc).then(function (ok) {
       if (!ok) {
-        return "2fa left: page never had focus";
+        return "page never had focus, paste the code yourself";
       }
       return win.navigator.clipboard.readText().then(function (clip) {
         if (!/^\d{6}$/.test(clip)) {
-          return "2fa left: clipboard is not 6 digits";
+          return "code not in clipboard, paste it yourself";
         }
         setValue(f.code, clip);
         if (f.trust && !f.trust.checked) {  // a styled checkbox hides the box itself: then its label takes the click
@@ -241,9 +246,9 @@
           }
         }
         f.go.click();
-        return "2fa submitted" + (f.trust ? "" : " (no trust box)");
+        return "submitted the code" + (f.trust ? ", trusted this device" : "");
       }, function () {
-        return "2fa left: clipboard refused or unreadable";
+        return "clipboard not allowed, paste the code yourself";
       });
     });
   }
@@ -259,19 +264,56 @@
         first = Date.now();
       }
       if (count >= MAX_RELOADS) {
-        return {why: EMPTY + ", gave up after " + MAX_RELOADS + " reloads"};
+        return {why: "password manager didn't fill the page after " + MAX_RELOADS + " reloads, sign in yourself"};
       }
       win.sessionStorage.setItem(MARK + "reloads", (count + 1) + ":" + first);
       return {why: EMPTY + " (reload " + (count + 1) + " of " + MAX_RELOADS + ")", reload: true};
     } catch (e) {
-      return {why: EMPTY + " (no tab storage)"};
+      return {why: "password manager didn't fill the page, sign in yourself"};
     }
+  }
+
+  // A sign-out after a sign-in starts fresh: on a signed-in page, this tab's marks and reload count are cleared.
+  function forget() {
+    try {
+      ["login", "2fa", "reloads"].forEach(function (step) { win.sessionStorage.removeItem(MARK + step); });
+    } catch (e) {
+      // nothing kept, nothing to clear
+    }
+  }
+
+  // A small note in the bottom right corner, away from the centred sign-in form; it goes after NOTE_MS or a click.
+  function note(doc, why) {
+    var old = doc.getElementById("nh-signin-note");
+    if (old) {
+      old.remove();
+    }
+    var box = doc.createElement("div");
+    box.id = "nh-signin-note";
+    box.textContent = "nh sign-in: " + why;
+    box.title = "Click to close";
+    var css = box.style;
+    css.position = "fixed";
+    css.right = "12px";
+    css.bottom = "12px";
+    css.zIndex = "2147483647";
+    css.maxWidth = "320px";
+    css.padding = "8px 12px";
+    css.font = "13px/1.4 sans-serif";
+    css.color = "#fff";
+    css.background = "rgba(32, 32, 32, 0.9)";
+    css.borderRadius = "6px";
+    css.cursor = "pointer";
+    box.addEventListener("click", function () { box.remove(); });
+    (doc.body || doc.documentElement).appendChild(box);
+    win.setTimeout(function () { box.remove(); }, NOTE_MS);
   }
 
   function report(doc, why) {  // fixed words and small counts only: never a value, the clipboard or the code
     try {
       doc.documentElement.dataset.nhSignin = why;
       win.console.info("nh signin: " + why);
+      note(doc, why);
     } catch (e) {
       // nothing more to do
     }
@@ -282,8 +324,12 @@
   function start(guard) {
     var loc = win.location;
     var doc = win.document;
-    if (!(guard || allowed)(loc.protocol, loc.hostname) || !onSignInPath(loc)) {
-      return Promise.resolve("not here");  // nothing said on every other NetSuite page
+    if (!(guard || allowed)(loc.protocol, loc.hostname)) {
+      return Promise.resolve("not here");
+    }
+    if (!onSignInPath(loc)) {  // a signed-in NetSuite page: start fresh after a sign-out, and say nothing
+      forget();
+      return Promise.resolve("not here");
     }
     var challenge = onChallengePath(loc);
     var until = Date.now() + WAIT_MS;
@@ -302,7 +348,8 @@
           if (c.code) {
             return fill2fa(doc, c).then(resolve);
           }
-          last = challenge || c.why !== "not a two-factor page" ? "2fa left: " + c.why : "no login or two-factor fields";
+          last = challenge || c.why !== "not a two-factor page" ? c.why + ", enter the code yourself" :
+            "no login or code fields found, sign in yourself";
         }
         if (Date.now() >= until) {
           if (last === EMPTY) {  // only an unfilled login page, never the two-factor page
@@ -317,7 +364,7 @@
     }).then(function (why) {
       report(doc, why);
       if (reload) {
-        win.location.reload();
+        win.setTimeout(function () { win.location.reload(); }, RELOAD_DELAY_MS);
       }
       return why;
     });

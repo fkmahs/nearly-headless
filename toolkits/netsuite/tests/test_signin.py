@@ -70,6 +70,14 @@ class UserscriptLimits(unittest.TestCase):
         self.assertIn("if (last === EMPTY) {", start)  # never the two-factor page, an error or a clicked Log In
         self.assertIn('setItem(MARK + "reloads", (count + 1) + ":" + first)', CODE)  # a count and a time only
 
+    def test_the_note_shows_only_the_reason_and_marks_clear_only_off_the_sign_in_pages(self):
+        note = CODE[CODE.index("function note"):CODE.index("function report")]
+        self.assertIn('box.textContent = "nh sign-in: " + why;', note)
+        self.assertEqual(CODE.count("textContent ="), 1)
+        self.assertEqual(CODE.count("forget()"), 2)  # its definition and the one call
+        start = CODE[CODE.index("function start"):]
+        self.assertRegex(start, r"if \(!onSignInPath\(loc\)\) \{\s*forget\(\);")
+
     def test_no_account_address_is_in_the_script(self):
         self.assertIsNone(re.search(r"\d+[\w-]*\.app\.netsuite\.com", SCRIPT, re.I))
         self.assertEqual(re.findall(r"https://[^\s\"']+", SCRIPT),
