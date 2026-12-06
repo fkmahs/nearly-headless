@@ -8,7 +8,7 @@ Review by what a change does, not its file type. Anything that changes what agen
 
 Only a pure typo or wording fix that changes no behaviour skips review, and the skip is posted on the PR in one line (`Review skipped: wording only, no behaviour change`). A skill's wording is behaviour: it changes what agents do. Shas that only merge main or bump the version need no new review. Name each reviewer's model on the PR with its findings and their handling.
 
-A reviewer of a NetSuite PR bound for production is also briefed with the kit's `toolkits/netsuite/audit.md`.
+A reviewer of a NetSuite PR bound for production is also briefed with the kit's `toolkits/netsuite/audit.md`. A reviewer of a Celigo flow change checks its proof against the kit's `toolkits/celigo/changing-flows.md`.
 
 Before asking, clear the PR's `nh check` finding "Needs the latest main" with `nh refresh --pr <N>`, from the PR's repo: a clean merge of main with green CI gets a new `Ready @ <sha>`. When it refuses (it says why, changing nothing), message the builder to refresh (take main, re-run the mapped checks, re-screenshot, report the new sha). A batch of releases goes in order, each refreshed after the one before merges.
 
