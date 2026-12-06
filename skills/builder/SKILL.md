@@ -30,6 +30,7 @@ Every tool call re-reads your whole context: fewer, smaller calls are faster and
   - **The full run** (whole test suite, every mapped check, lint, type check and build where the repo has them), said so in the PR, replaces CI when the repo has none or no run completed on your sha. A PR that changes the CI itself (`.github/workflows/`, or what CI runs to decide what it tests) needs the full run on that sha too.
   - A bug fix: show it failing before the fix and passing after, where you can.
   - **A change that runs in NetSuite:** run each changed path live in sandbox and post `Sandbox proof @ <sha>` on the PR, then what you ran and saw. Tests are extra, never a substitute. Only the owner can waive it (`Approved by the owner: skip sandbox @ <sha>`, with the reason); never write that for them. Production deploys refuse a PR with neither.
+  - **A Celigo flow change** meets the floor in the kit's `toolkits/celigo/changing-flows.md`.
   - Any other user-visible change: see it working in a sandbox or a shared test environment. Live is only after merge, by your supervisor.
   - Page or UI work follows `docs/design-references.md`.
 - **Every PR and commit is plain language.** The title says what changes for the user; commit messages say what changed, the same way. The description's four headings come from the template (`nh gate fresh` refuses a PR without them): **How it was tested** keeps passed, failed and not checked apart; no list of code changes first.
