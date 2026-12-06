@@ -333,6 +333,43 @@ const CHALLENGE_URL = "https://1234567.app.netsuite.com/app/login/secure/loginch
     });
   }
 
+  // The real page's markup as read in a live run (no values): a tel field with a placeholder, a type=button Submit
+  // with an id and aria-label outside any form, a Backup codes button, account-switcher buttons, no trust box.
+  const REAL = `<!doctype html><html><head><title>Two-factor login challenge</title></head><body>
+<div><button type="button">Example Company A (Production)</button><button type="button">Example Company B</button></div>
+<div><span>Enter the code from your authenticator app</span>
+  <input type="tel" id="uif60_input" placeholder="6-digit code">
+  <button type="button" id="uif74" aria-label="Submit" onclick="window.__submits++">Submit</button>
+  <button type="button" aria-label="Backup codes">Backup codes</button></div>
+<span aria-label="OGL Widget">.</span>
+<script>window.__submits = 0;</script></body></html>`;
+  const realState = (p) => p.evaluate(() => ({submits: window.__submits, reads: window.__reads,
+    code: document.getElementById("uif60_input").value}));
+
+  await test("challenge page as read live: type=button Submit outside a form, no trust box: submits once", async () => {
+    const p = await page(CHALLENGE_URL, REAL, {clipboard: "987654"});
+    assert.strictEqual(await drive(p), "2fa submitted (no trust box)");
+    assert.deepStrictEqual(await realState(p), {submits: 1, reads: 1, code: "987654"});
+    await p.done();
+  });
+
+  await test("as installed: the page as read live submits once", async () => {
+    const p = await page(CHALLENGE_URL, REAL, {clipboard: "987654"});
+    assert.strictEqual(await asInstalled(p), "2fa submitted (no trust box)");
+    assert.strictEqual((await realState(p)).submits, 1);
+    await p.done();
+  });
+
+  await test("login: a Log In button found by its text even with an id of its own", async () => {
+    const html = LOGIN.replace('<button id="login-submit" type="submit">Log In</button>',
+      '<button id="uif12" type="submit" aria-label="Log In">Log In</button>');
+    const p = await page(LOGIN_URL, html);
+    await fill(p);
+    assert.strictEqual(await drive(p), "login clicked");
+    assert.strictEqual((await state(p)).submits, 1);
+    await p.done();
+  });
+
   await test("as installed: the challenge page submits once and says so in the page", async () => {
     const p = await page(CHALLENGE_URL, challenge(), {clipboard: "987654"});
     assert.strictEqual(await asInstalled(p), "2fa submitted");

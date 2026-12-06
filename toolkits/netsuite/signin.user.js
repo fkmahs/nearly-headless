@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         nh: NetSuite sign-in
 // @namespace    nearly-headless
-// @version      1.1.0
+// @version      1.1.1
 // @description  After the password manager fills NetSuite's sign-in page: clicks Log In once, then on the two-factor page pastes a 6-digit code from the clipboard, ticks "trust this device" and submits once. Then stops.
 // @match        https://netsuite.com/*
 // @match        https://*.netsuite.com/*
@@ -80,9 +80,17 @@
     return /\/loginchallenge\//i.test(loc.pathname);
   }
 
+  // A button by what a person reads on it: its visible text, else its aria-label, else an input button's value, each
+  // tested alone (never with its id or name joined in: "uif74 Submit" is not "Submit").
+  function says(b, pattern) {
+    var isButton = b.tagName === "INPUT" && /^(submit|button)$/i.test(b.type);
+    return [b.innerText || b.textContent, b.getAttribute("aria-label"), isButton ? b.value : ""]
+      .some(function (s) { return !!s && pattern.test(String(s).replace(/\s+/g, " ")); });
+  }
+
   function button(scope, pattern) {
     var found = all(scope, 'button, input[type="submit"], input[type="button"], [role="button"]')
-      .filter(function (b) { return pattern.test(words(b)); });
+      .filter(function (b) { return says(b, pattern); });
     return found.length === 1 ? found[0] : null;
   }
 
