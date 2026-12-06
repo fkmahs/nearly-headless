@@ -147,7 +147,7 @@ class NhLogin(unittest.TestCase):
         self.assertIn("sb1: https://1234567-sb1.app.netsuite.com/", out)
         code, out, _, opened = self.run_nh('owner = "Owner"\n')
         self.assertEqual(code, 0)
-        self.assertIn("[netsuite.logins]", out)
+        self.assertIn("nh login save", out)
         opened.assert_not_called()
 
     def test_the_address_check(self):

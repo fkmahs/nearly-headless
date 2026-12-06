@@ -179,7 +179,7 @@ RECALL_RESUME = ("SessionStart", "resume", "recall")  # and when the owner resum
 REPLY = ("Stop", None, "reply-check")           # holds a supervisor's reply to the format; off until configured
 REMIND = ("UserPromptSubmit", None, "reply-check --remind")  # names those parts before each turn; off the same way
 MERGE_GUARD = ("PreToolUse", "Bash|PowerShell", "merge-guard")  # refuses a raw gh pr merge in a supervisor chat
-BROWSER_GUARD = ("PreToolUse", r"mcp__.*__(select_browser|list_connected_browsers)", "browser-guard")  # keep one browser
+BROWSER_GUARD = ("PreToolUse", r"mcp__.*__(select_browser|list_connected_browsers)", "browser-guard")  # list browsers only to find one
 HOOKS = (RECALL_START, RECALL_RESUME, RECALL, RECALL_CLEAR, REMIND, MERGE_GUARD, BROWSER_GUARD, REPLY)  # every hook setup installs, in a chat's order
 
 
@@ -735,8 +735,8 @@ def hook_check() -> list[dict]:
                                 "when set (nh reply-check --remind hook)"),
                        (MERGE_GUARD, "Claude: a raw gh pr merge in a supervisor chat is refused, pointing to nh merge "
                                      "(nh merge-guard hook)"),
-                       (BROWSER_GUARD, "Claude: a chat that picks its browser again mid-work is reminded to keep the "
-                                       "one it picked (nh browser-guard hook)")):
+                       (BROWSER_GUARD, "Claude: a chat that lists the browsers again mid-work is reminded to select "
+                                       "the map's browser directly (nh browser-guard hook)")):
         found.append({"ok": bool(hook_installed(spec)), "check": what})
     return found
 

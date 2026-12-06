@@ -1,4 +1,4 @@
-"""A chat picks its browser once: the reminder hook, and saved memory that says otherwise (wk/browser.py)."""
+"""A chat lists browsers only to find one: the reminder hook, and saved memory against the kit (wk/browser.py)."""
 
 import io
 import json
@@ -33,27 +33,33 @@ class Guard(unittest.TestCase):
         self.assertEqual(code, 0)
         return out.getvalue()
 
-    def test_picking_again_after_working_in_the_browser_gets_a_reminder_but_still_runs(self):
+    def test_listing_again_after_working_in_the_browser_gets_a_reminder_but_still_runs(self):
         picked = [call(CHROME + "list_connected_browsers"), call(CHROME + "select_browser"), call(CHROME + "navigate")]
-        said = json.loads(self.run_hook(picked))["hookSpecificOutput"]
+        said = json.loads(self.run_hook(picked, tool="list_connected_browsers"))["hookSpecificOutput"]
         self.assertEqual(said["hookEventName"], "PreToolUse")
         self.assertNotIn("permissionDecision", said)  # never a refusal
-        self.assertIn("Keep using that one", said["additionalContext"])
-        self.assertIn("Keep using that one", self.run_hook(picked, tool="list_connected_browsers"))
+        self.assertIn("select the map's browser directly", said["additionalContext"])
 
-    def test_the_first_pick_and_picks_in_a_row_are_quiet(self):
-        self.assertEqual(self.run_hook([]), "")
-        self.assertEqual(self.run_hook([call(CHROME + "list_connected_browsers")]), "")
-        self.assertEqual(self.run_hook([call(CHROME + "select_browser"), call(CHROME + "select_browser")]), "")
-        # the call being decided, already in the transcript, doesn't count as a fresh pick
-        self.assertIn("Keep using", self.run_hook([call(CHROME + "select_browser"), call(CHROME + "navigate"),
-                                                   call(CHROME + "select_browser", "t9")], tool_use_id="t9"))
+    def test_selecting_again_is_never_reminded(self):
+        # the selection is shared by every chat, so a chat selects its browser again before each sign-in check
+        picked = [call(CHROME + "list_connected_browsers"), call(CHROME + "select_browser"), call(CHROME + "navigate")]
+        self.assertEqual(self.run_hook(picked), "")
+
+    def test_the_first_look_and_looks_in_a_row_are_quiet(self):
+        look = "list_connected_browsers"
+        self.assertEqual(self.run_hook([], tool=look), "")
+        self.assertEqual(self.run_hook([call(CHROME + look)], tool=look), "")
+        self.assertEqual(self.run_hook([call(CHROME + "select_browser"), call(CHROME + "select_browser")], tool=look), "")
+        # the call being decided, already in the transcript, doesn't count as work
+        self.assertIn("select the map's browser", self.run_hook(
+            [call(CHROME + "select_browser"), call(CHROME + "navigate"), call(CHROME + look, "t9")],
+            tool=look, tool_use_id="t9"))
 
     def test_subagents_other_tools_and_bad_input_are_let_through(self):
-        worked = [call(CHROME + "select_browser"), call(CHROME + "navigate")]
-        self.assertEqual(self.run_hook(worked, agent_id="a1"), "")
+        worked, look = [call(CHROME + "select_browser"), call(CHROME + "navigate")], "list_connected_browsers"
+        self.assertEqual(self.run_hook(worked, tool=look, agent_id="a1"), "")
         self.assertEqual(self.run_hook(worked, tool="navigate"), "")
-        self.assertEqual(self.run_hook(worked, transcript_path=str(self.tmp / "gone.jsonl")), "")
+        self.assertEqual(self.run_hook(worked, tool=look, transcript_path=str(self.tmp / "gone.jsonl")), "")
         out = io.StringIO()
         with mock.patch.object(sys, "stdin", io.StringIO("not json")), redirect_stdout(out):
             self.assertEqual(cli.main(["browser-guard"]), 0)
@@ -69,18 +75,15 @@ class Guard(unittest.TestCase):
 
 
 class Conflicts(unittest.TestCase):
-    def test_a_memory_telling_chats_to_pick_the_browser_every_turn_is_found(self):
+    def test_a_memory_telling_chats_to_select_the_browser_again_is_not_against_the_kit(self):
         tmp = Path(tempfile.mkdtemp())
         top = tmp / "repos" / "app"
         memory = tmp / "projects" / browser.slug(top) / "memory"
         memory.mkdir(parents=True)
         (memory / "browser.md").write_text(
-            "# Browser\nRe-select the work browser every turn.\nAlways call select_browser before each step.\n"
-            "Don't re-select the browser every turn.\nUse the browser the map names.\n", encoding="utf-8")
-        (memory / "other.md").write_text("Pick the right browser before any write.\n", encoding="utf-8")
-        found = [(h["path"].name, h["line"]) for h in browser.conflicts(top, tmp / "projects")]
-        self.assertEqual(found, [("browser.md", 2), ("browser.md", 3)])  # a check before a write is the kit's own
-        self.assertEqual(browser.conflicts(tmp / "elsewhere", tmp / "projects"), [])
+            "# Browser\nRe-select the work browser every turn.\nAlways call select_browser before each step.\n",
+            encoding="utf-8")
+        self.assertEqual(browser.conflicts(top, tmp / "projects"), [])
 
     def test_a_memory_telling_chats_to_ask_the_owner_to_switch_browsers_is_found(self):
         tmp = Path(tempfile.mkdtemp())

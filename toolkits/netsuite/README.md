@@ -95,19 +95,11 @@ The password manager can't fill the code itself on page load, only on a click or
 | | |
 |---|---|
 | `nh login install` | opens the userscript's install page in Chrome; Tampermonkey shows Install (or Update) |
-| `nh login <account>` | opens that account's login page in Chrome; the userscript does the rest |
-| `nh login` | lists the accounts |
+| `nh login save <repo> <site> <address> --profile "<folder>"` | saves a client's account address, e.g. `nh login save <repo> netsuite-sb1 "https://example-sb1.app.netsuite.com/app/center/card.nl" --profile "Profile 2"` |
+| `nh login <repo> <site>` | opens it in the owner's Chrome, in the client's profile; the password manager fills, the userscript does the rest |
+| `nh login <repo>` / `nh login` | lists the client's sites / every saved address |
 
-The accounts' login pages live only in this laptop's settings file (`~/.nearly-headless/settings.toml`), never in a repo; `nh login` opens only https NetSuite addresses:
-
-```toml
-[netsuite]
-chrome_profile = "Default"   # optional: the Chrome profile folder the password manager is in
-
-[netsuite.logins]
-sb1 = "https://<account id>-sb1.app.netsuite.com/"
-tstdrv = "https://system.netsuite.com/pages/customerlogin.jsp"
-```
+Save the account's home page, the exact address the password manager has saved: it fills only there, not after a redirect to the login page. The addresses live only in `~/.nearly-headless/signins.toml` on this laptop, never in a repo ([the sign-in guide](../../docs/signin.md)). Older `[netsuite.logins]` entries in the settings file still open with `nh login <name>`, in `[netsuite] chrome_profile`.
 
 **Turning it off**: click the Tampermonkey icon and switch **nh: NetSuite sign-in** off (or remove it in Tampermonkey's dashboard).
 

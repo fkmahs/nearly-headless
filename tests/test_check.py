@@ -637,11 +637,11 @@ class Check(unittest.TestCase):
         from wk import browser, usage
         memory = self.tmp / "projects" / browser.slug(self.app) / "memory"
         memory.mkdir(parents=True)
-        (memory / "browser.md").write_text("Re-select the browser every turn.\n", encoding="utf-8")
+        (memory / "browser.md").write_text("Signed out: ask the owner to switch Chrome.\n", encoding="utf-8")
         with mock.patch.object(usage, "projects", return_value=self.tmp / "projects"):
             found = [p for p in self.found() if p["kind"] == "kit"]
         self.assertEqual([(p["item"], p["what"][:40]) for p in found],
-                         [("memory browser.md line 1", "tells chats to pick the browser again ev")])
+                         [("memory browser.md line 1", "tells chats to ask the owner to switch b")])
         self.assertIn("the kit's rule wins", found[0]["fix"])
 
     def test_look_alike_pieces_in_the_same_repo(self):
