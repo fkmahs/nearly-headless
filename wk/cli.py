@@ -194,24 +194,6 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--at", default="", help="with --checked: when its read started, e.g. 2026-11-04T10:30+05:00 "
                                             "(no zone: local time)")
 
-    s = sub.add_parser("keepfresh", help="Keep work-site sign-ins fresh, per repo, with a Windows scheduled job and "
-                                         "no model (site, on, off, run, log)",
-                       description="site add|remove|list <repo>: the repo's own sites and the Chrome profile they "
-                                   "open in. on: register the repo's Task Scheduler job \"nh keepfresh <repo>\" (every "
-                                   "15 minutes, all day, only while you are logged on); off: remove it. Windows only "
-                                   "for now. run: one pass by hand. log: one line per night. Each run opens each site "
-                                   "in its own new Chrome window, reads the window's title, closes only that window "
-                                   "and logs one line (skills/supervisor/keepfresh.md). Sites, switch and log are this "
-                                   "laptop's own, in the repo's Git folder, never committed.")
-    s.add_argument("action", choices=["site", "on", "off", "run", "log"])
-    s.add_argument("words", nargs="*", help="site: add|remove|list <repo> [<address or name>]; others: <repo> (log "
-                                            "without it: every repo)")
-    s.add_argument("--name", default="", help="site add: a short name for the log (default: the site's host)")
-    s.add_argument("--profile", default="", help="site add: the Chrome profile folder the sites open in, e.g. Default "
-                                                 "or \"Profile 2\" (default: Default)")
-    s.add_argument("--from-maps", action="store_true", help="site add: every site in the repo's lists' browser maps")
-    s.add_argument("--nights", type=int, default=7, help="log: how many nights (default 7)")
-
     s = sub.add_parser("login", help="Sign-in with no agent: install a sign-in userscript, or open a NetSuite "
                                      "account's login page (install [celigo], <account>)",
                        description="The userscript (toolkits/netsuite/signin.user.js, in Tampermonkey) finishes "
@@ -546,57 +528,6 @@ def _channels(args, s):
     return result, "\n".join(head) + f"\n\n{result['text']}"
 
 
-def _keepfresh(args, s):
-    from . import keepfresh, work
-    words = list(args.words)
-    if args.action == "site":
-        if len(words) < 2 or words[0] not in ("add", "remove", "list"):
-            raise KitError("nh keepfresh site add|remove|list <repo> [<address or name>]")
-        how, r = words[0], work.Repo(s, words[1])
-        if how == "add":
-            result = keepfresh.site_add(r, words[2] if len(words) > 2 else "", args.name, args.profile, args.from_maps)
-            said = f"added {', '.join(result['added'])}" if result["added"] else "nothing new added"
-            tail = f" (it is on: nh keepfresh on {r.name} again only if you changed the profile)" if result["on"] else                 f"; when ready: nh keepfresh on {r.name}"
-            return result, f"{r.name}: {said}; Chrome profile {result['profile']}{tail}"
-        if how == "remove":
-            if len(words) < 3:
-                raise KitError(f"nh keepfresh site remove {r.name} <address or name>")
-            result = keepfresh.site_remove(r, words[2])
-            return result, f"{r.name}: removed {words[2]}; {len(result['sites'])} left"
-        data = keepfresh.state(keepfresh._dir(r))
-        lines = [f"{r.name}: keep-fresh {'on' if data['on'] else 'off'}, Chrome profile {data['profile']}"]
-        lines += [f"  {x['name']}: {x['url']}" for x in data["sites"]] or ["  no sites yet"]
-        return data, "\n".join(lines)
-    if args.action == "log" and not words:
-        names = list(s.get("repos") or {})
-    elif not words:
-        raise KitError(f"nh keepfresh {args.action} needs the repo: nh keepfresh {args.action} <repo>")
-    else:
-        names = [words[0]]
-    if args.action in ("on", "off"):
-        result = keepfresh.switch(work.Repo(s, names[0]), args.action == "on")
-        said = (f"on: Task Scheduler job \"{result['job']}\" opens {', '.join(result['sites'])} in Chrome profile "
-                f"{result['profile']} every {result['every']} minutes while you are logged on" if result["on"] else
-                f"off: job \"{result['job']}\" removed" if result["changed"] else "already off")
-        return result, f"{names[0]}: keep-fresh {said}"
-    if args.action == "run":
-        r = work.Repo(s, names[0])
-        result = keepfresh.run(keepfresh._dir(r), by_hand=True)
-        said = result.get("skipped") or " ".join(f"{n}={v}" for n, v in result["results"].items())
-        return result, f"{r.name}: {said} (logged)"
-    data, lines = {}, []
-    for name in names:
-        r = work.Repo(s, name)
-        rows = keepfresh.nights(r, args.nights)
-        on = keepfresh.is_on(r)
-        if not (rows or on or words):
-            continue
-        data[name] = {"on": on, "nights": rows}
-        lines.append(f"{name}: keep-fresh {'on' if on else 'off'}")
-        lines += [f"  {x}" for x in rows] or ["  no runs yet"]
-    return data, "\n".join(lines) or "No repo has keep-fresh switched on or a log"
-
-
 SIGNIN_SCRIPT = "https://raw.githubusercontent.com/fkmahs/nearly-headless/main/toolkits/netsuite/signin.user.js"
 
 
@@ -611,12 +542,20 @@ def netsuite_url(url: str) -> bool:
     return u.scheme == "https" and (host == "netsuite.com" or host.endswith(".netsuite.com"))
 
 
+def chrome() -> str:
+    """Chrome's program on this laptop, or "" when it isn't installed in a usual place."""
+    for base in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"):
+        path = Path(os.environ.get(base, "")) / "Google" / "Chrome" / "Application" / "chrome.exe"
+        if os.environ.get(base) and path.is_file():
+            return str(path)
+    return ""
+
+
 def open_in_chrome(url: str, profile: str = "") -> None:
     """Open an address in this laptop's Chrome (in the given profile folder), else the default browser."""
     import subprocess
     import webbrowser
-    from . import keepfresh
-    program = keepfresh.chrome()
+    program = chrome()
     if not program:
         webbrowser.open(url)
         return
@@ -1072,7 +1011,6 @@ def main(argv: list[str] | None = None) -> int:
                   else _product(args, s) if c == "product" else _piece(args, s) if c == "piece"
                   else _question(args, s) if c == "question" else _order(args, s) if c == "order"
                   else _channels(args, s) if c == "channels" else _browser(args, s) if c == "browser"
-                  else _keepfresh(args, s) if c == "keepfresh"
                   else _login(args, s, where) if c == "login"
                   else _inbox(args, s) if c == "inbox" else _status(s) if c == "status" else _hours(args, s, cwd))
         if isinstance(result, tuple):  # (data, text): text unless --json
