@@ -94,7 +94,9 @@ class Upkeep(unittest.TestCase):
         self.claude = self.tmp / "claude"  # stands in for ~/.claude: tests never touch the real one
         self.skills = self.claude / "skills"
         self.codex, self.agents = self.tmp / "codex", self.tmp / "agents"  # stand in for ~/.codex and ~/.agents
-        self._real = dashboard._gh, upkeep.claude_dir, upkeep.codex_dir, upkeep.agents_dir, upkeep.beside
+        self._real = (dashboard._gh, upkeep.claude_dir, upkeep.codex_dir, upkeep.agents_dir, upkeep.beside,
+                      upkeep.remove_old_jobs)
+        upkeep.remove_old_jobs = lambda: []  # never the laptop's own Task Scheduler
         upkeep.claude_dir, upkeep.codex_dir = (lambda: self.claude), (lambda: self.codex)
         upkeep.beside = lambda: self.tmp / "wwid"  # never the laptop's own profile repo beside nearly-headless
         upkeep.agents_dir = lambda: self.agents
@@ -103,7 +105,8 @@ class Upkeep(unittest.TestCase):
                                                       "updatedAt": "2026-10-26T10:00:00Z"}])
 
     def tearDown(self):
-        dashboard._gh, upkeep.claude_dir, upkeep.codex_dir, upkeep.agents_dir, upkeep.beside = self._real
+        (dashboard._gh, upkeep.claude_dir, upkeep.codex_dir, upkeep.agents_dir, upkeep.beside,
+         upkeep.remove_old_jobs) = self._real
 
     def test_template_passes_the_guard_and_a_wasteful_workflow_does_not(self):
         self.assertEqual(guard.check(self.app), [])
@@ -335,6 +338,24 @@ class Upkeep(unittest.TestCase):
         finally:
             os.environ["NH_AUTO_UPDATE"] = "0"
             upkeep.fetched, upkeep.latest_version, upkeep.update = real
+
+    def test_setup_removes_only_the_old_signin_jobs(self):
+        remove, old = self._real[-1], "\\" + upkeep.OLD_JOBS  # the real one; setUp stands it in for other tests
+        listed = "\n".join([f'"{old}app","N/A","Ready"', '"\\Other job","N/A","Ready"',
+                            f'"\\Microsoft{old}x","N/A","Ready"'])  # another folder's job of the same name stays
+        calls = []
+
+        def run(argv):
+            calls.append(argv)
+            return subprocess.CompletedProcess(argv, 0, listed if argv[0] == "/Query" else "", "")
+        self.assertEqual(remove("win32", run), [upkeep.OLD_JOBS + "app"])
+        self.assertEqual([a for a in calls if a[0] == "/Delete"], [["/Delete", "/TN", old + "app", "/F"]])
+        calls.clear()
+        self.assertEqual(remove("linux", run), [])  # elsewhere: nothing, not even a look
+        self.assertEqual(calls, [])
+        listed = '"\\Other job","N/A","Ready"'
+        self.assertEqual(remove("win32", run), [])  # none left: nothing removed
+        self.assertEqual([a for a in calls if a[0] == "/Delete"], [])
 
     def test_update_moves_the_laptops_kit_not_a_builders_worktree(self):
         kit = self.tmp / "kit"

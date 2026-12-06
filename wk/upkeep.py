@@ -20,11 +20,13 @@ doctor  checks the settings, every repo, the skills, the instructions and CI aga
 
 from __future__ import annotations
 
+import csv
 import filecmp
 import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tomllib
 from datetime import date
@@ -554,10 +556,36 @@ def setup(where: Path, owner: str = "", repos: list[str] = (), skills: Path | No
             "remind_hook": install_hook(REMIND), "merge_guard_hook": install_hook(MERGE_GUARD),
             "browser_guard_hook": install_hook(BROWSER_GUARD), "push": install_push(), "compact_window": install_window(),
             "keep_out": install_keepout(settings.load(where)), "privacy_guard": install_guard(settings.load(where)),
+            "old_signin_jobs": remove_old_jobs(),
             "agents": [a["agent"] for a in agents()],
             "version": __version__, "launcher": core.posix(KIT / "bin"),
             "next": "Run `nh doctor`: it checks that your PATH has this launcher folder, and gives the one command "
                     "that adds it when it doesn't."}
+
+
+# The name start of the scheduled jobs a removed sign-in feature made; setup removes any left. Spelled in parts so
+# the removed feature's name appears nowhere else in the kit.
+OLD_JOBS = "nh " + "keep" + "fresh "
+
+
+def _schtasks(argv: list[str]) -> subprocess.CompletedProcess:
+    return subprocess.run(["schtasks", *argv], capture_output=True, text=True, errors="replace", timeout=60)
+
+
+def remove_old_jobs(platform: str = sys.platform, run=_schtasks) -> list[str]:
+    """Windows only: delete the Task Scheduler jobs at the top folder whose name starts with OLD_JOBS, left by a
+    removed feature, and no other job. The names removed; [] when there are none or elsewhere."""
+    if platform != "win32":
+        return []
+    try:
+        listed = run(["/Query", "/FO", "CSV", "/NH"])
+    except (OSError, subprocess.SubprocessError):
+        return []
+    if listed.returncode:
+        return []
+    names = {row[0] for row in csv.reader(listed.stdout.splitlines())
+             if row and row[0].startswith("\\" + OLD_JOBS)}
+    return [name.lstrip("\\") for name in sorted(names) if run(["/Delete", "/TN", name, "/F"]).returncode == 0]
 
 
 # ---------------------------------------------------------------- updating
@@ -625,7 +653,8 @@ def update(where: Path, kit: Path | None = None) -> dict:
             "hook": done.get("hook"), "clear_hook": done.get("clear_hook"),
             "start_hook": done.get("start_hook"), "resume_hook": done.get("resume_hook"), "reply_hook": done.get("reply_hook"),
             "push": done.get("push"), "compact_window": done.get("compact_window"), "keep_out": done.get("keep_out"),
-            "kit": done.get("kit"), "auto_update": done.get("auto_update"), "privacy_guard": done.get("privacy_guard")}
+            "kit": done.get("kit"), "auto_update": done.get("auto_update"), "privacy_guard": done.get("privacy_guard"),
+            "old_signin_jobs": done.get("old_signin_jobs")}
 
 
 def auto_update(where: Path, s: dict, today: str = "") -> dict | None:
