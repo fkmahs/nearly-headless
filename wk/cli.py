@@ -212,6 +212,16 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--from-maps", action="store_true", help="site add: every site in the repo's lists' browser maps")
     s.add_argument("--nights", type=int, default=7, help="log: how many nights (default 7)")
 
+    s = sub.add_parser("login", help="NetSuite sign-in with no agent: install the sign-in userscript, or open an "
+                                     "account's login page (install, <account>)",
+                       description="The userscript (toolkits/netsuite/signin.user.js, in Tampermonkey) finishes "
+                                   "NetSuite's sign-in in Chrome once the password manager fills it: Log In once, then "
+                                   "the 6-digit code from the clipboard and Submit once, then it stops "
+                                   "(toolkits/netsuite/README.md). install: open its install page in Chrome. <account>: "
+                                   "open that account's login page, as named under [netsuite.logins] in this laptop's "
+                                   "settings (never committed). Without either: list the accounts.")
+    s.add_argument("account", nargs="?", default="", help="install, or an account's name under [netsuite.logins]")
+
     s = sub.add_parser("inbox", help="Messages routed to a list, each a link and one line (add, list, done, check)",
                        description="add: file a message for the list's supervisor; refused (exit 1) when its link "
                                    "is already filed in the repo. done: the supervisor handled it, so it is removed. "
@@ -583,6 +593,55 @@ def _keepfresh(args, s):
     return data, "\n".join(lines) or "No repo has keep-fresh switched on or a log"
 
 
+SIGNIN_SCRIPT = "https://raw.githubusercontent.com/fkmahs/nearly-headless/main/toolkits/netsuite/signin.user.js"
+
+
+def netsuite_url(url: str) -> bool:
+    """An https address on netsuite.com or a host ending in .netsuite.com: the only pages nh login opens."""
+    from urllib.parse import urlsplit
+    try:
+        u = urlsplit(str(url).strip())
+        host = (u.hostname or "").lower()
+    except ValueError:
+        return False
+    return u.scheme == "https" and (host == "netsuite.com" or host.endswith(".netsuite.com"))
+
+
+def open_in_chrome(url: str, profile: str = "") -> None:
+    """Open an address in this laptop's Chrome (in the given profile folder), else the default browser."""
+    import subprocess
+    import webbrowser
+    from . import keepfresh
+    program = keepfresh.chrome()
+    if not program:
+        webbrowser.open(url)
+        return
+    subprocess.Popen([program] + ([f"--profile-directory={profile}"] if profile else []) + [url],
+                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+
+def _login(args, s):
+    ns = s.get("netsuite") or {}
+    logins, profile = ns.get("logins") or {}, str(ns.get("chrome_profile") or "")
+    if args.account == "install":
+        open_in_chrome(SIGNIN_SCRIPT, profile)
+        return {"opened": SIGNIN_SCRIPT}, (f"Opened the sign-in userscript in Chrome: click Install in Tampermonkey "
+                                           f"(or Update). {SIGNIN_SCRIPT}")
+    if not args.account:
+        lines = [f"  {name}: {url}" for name, url in sorted(logins.items())] or [
+            "  none yet: add them to the settings file, e.g.", "  [netsuite.logins]",
+            '  sb1 = "https://<account id>-sb1.app.netsuite.com/"']
+        return {"logins": logins}, "\n".join(["NetSuite login pages (nh login <account>):"] + lines)
+    url = str(logins.get(args.account) or "")
+    if not url:
+        raise KitError(f"no NetSuite login named '{args.account}' under [netsuite.logins] in the settings "
+                       f"(known: {', '.join(sorted(logins)) or 'none'})")
+    if not netsuite_url(url):
+        raise KitError(f"[netsuite.logins] {args.account} is not an https address on netsuite.com; nothing opened")
+    open_in_chrome(url, profile)
+    return {"opened": url}, f"Opened {args.account} in Chrome: {url}"
+
+
 def _inbox(args, s):
     from . import turns, work
     r, text = work.Repo(s, args.repo), " ".join(args.text)
@@ -935,6 +994,7 @@ def main(argv: list[str] | None = None) -> int:
                   else _question(args, s) if c == "question" else _order(args, s) if c == "order"
                   else _channels(args, s) if c == "channels" else _browser(args, s) if c == "browser"
                   else _keepfresh(args, s) if c == "keepfresh"
+                  else _login(args, s) if c == "login"
                   else _inbox(args, s) if c == "inbox" else _status(s) if c == "status" else _hours(args, s, cwd))
         if isinstance(result, tuple):  # (data, text): text unless --json
             data, text = result

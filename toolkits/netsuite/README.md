@@ -6,6 +6,7 @@ Optional. For repos that work on a NetSuite account. Each repo keeps its own Net
 |---|---|
 | `query.py` | read-only SuiteQL over NetSuite's REST API; pages through the whole result and writes it to a CSV or JSON file |
 | `sdf.py` | the SDF deploy tool: imports, validation, sandbox deploys under turns, production deploys from `main` behind the approval gates and a production compare. Settings come from the repo's `sdf.toml` |
+| `signin.user.js` | a Chrome userscript that finishes NetSuite's sign-in once the password manager has filled it: Log In once, then the 6-digit code and Submit once; `nh login` installs it and opens an account's login page ([below](#sign-in-with-no-agent)) |
 | `audit.md` | the production-readiness checklist: run it before a NetSuite change goes to production, and put its output in the PR |
 
 ## Setup (once per account)
@@ -70,6 +71,59 @@ py <nearly-headless>/toolkits/netsuite/query.py --env prod --file q.sql --out ou
 - A result over several pages needs an `ORDER BY` on a unique key, or NetSuite may repeat or skip rows.
 - NetSuite pages through at most 100,000 rows per query; split larger pulls with a `WHERE` on that key.
 - When NetSuite is busy (HTTP 429) it waits and retries.
+
+## Sign-in with no agent
+
+**The rule for every sign-in script:** filling is always the owner's password manager, never an agent or a script; a script only clicks buttons, and agents stay out of sign-in. The one exception is the two-factor code: the password manager can't fill it on page load, so this script pastes the code the password manager itself copied (below). One click-only script per software, each built like this one.
+
+For a laptop whose password manager (Bitwarden, say) fills NetSuite's login page on page load and copies the account's 6-digit code to the clipboard as it does. The userscript `signin.user.js`, in Tampermonkey, does the two clicks that are left, inside Chrome, with no agent and no judgment:
+
+- **login**: on the login page, once the email and password fields are both filled, it clicks Log In once.
+- **fill-2fa**: on the two-factor page that follows (`/app/login/secure/loginchallenge/entry.nl`), it reads the clipboard; if that is exactly 6 digits, it puts it in the code field, ticks "Trust this device" if the page has it, and submits once.
+
+Then it stops. No retries: if the clipboard isn't exactly 6 digits, the page shows an error, or the same step already ran in that tab in the last 2 minutes (a failed sign-in reloads the page), it does nothing and leaves the page to you, since repeated tries risk a lockout.
+The one exception: it reloads an unfilled login page up to 3 times (the password manager's fill on page load is flaky); a reload submits nothing, and never happens after an error, after Log In was clicked, or on the two-factor page.
+
+Each run says why it stopped, in plain words and with no secrets: a small note in the bottom right corner of the page for about 20 seconds (a click closes it), such as `nh sign-in: code not in clipboard, paste it yourself`, plus the same words in one console line and in the page's `data-nh-signin` attribute (on `<html>`). Fixed words and small counts only: never a field's value, the clipboard or the code.
+
+On any signed-in NetSuite page it clears its marks for that tab, so signing out and back in (or a duplicated tab) starts fresh. A failed sign-in never reaches a signed-in page, so the marks still stop a loop.
+
+What it never does: run anywhere but `https://netsuite.com` or a host ending in `.netsuite.com` (its `@match` lines, and again in its code by exact host suffix); read the password beyond checking the field isn't empty; keep, log, send or show the password or the code; read the clipboard on any page but the two-factor one; make a network call (`@grant none`, no `@connect`). It holds no account addresses or credentials: the password manager stays the only source.
+
+**Copying it for another software**: keep its four parts and change only the page logic: the host guard (`allowed`, `@match` plus the same exact suffix check in code), the one-try marks (`doneRecently` / `markDone`, a time per step in the tab's sessionStorage), the reason line (`report`), and one function per page that only clicks. Its tests (`tests/test_signin.py`, `tests/signin_browser.js`) show what to check.
+
+`nh login`:
+
+| | |
+|---|---|
+| `nh login install` | opens the userscript's install page in Chrome; Tampermonkey shows Install (or Update) |
+| `nh login <account>` | opens that account's login page in Chrome; the userscript does the rest |
+| `nh login` | lists the accounts |
+
+The accounts' login pages live only in this laptop's settings file (`~/.nearly-headless/settings.toml`), never in a repo; `nh login` opens only https NetSuite addresses:
+
+```toml
+[netsuite]
+chrome_profile = "Default"   # optional: the Chrome profile folder the password manager is in
+
+[netsuite.logins]
+sb1 = "https://<account id>-sb1.app.netsuite.com/"
+tstdrv = "https://system.netsuite.com/pages/customerlogin.jsp"
+```
+
+**Once per laptop**, in order:
+
+1. Install Tampermonkey from the Chrome Web Store, if it isn't there.
+2. In `chrome://extensions`, Tampermonkey's **Details**: turn on **Allow User Scripts** (Chrome 138 and later; in older Chrome, **Developer mode** at the top right of that page).
+3. Run `nh login install` and click **Install** on Tampermonkey's page. It updates itself from this repo's `main` after that.
+4. In Bitwarden: Settings > Autofill: **Autofill on page load** on for the NetSuite logins, and **Copy TOTP automatically** on (Additional options; on by default).
+5. The first time the two-factor page opens on a NetSuite host, Chrome asks whether that site may **see text and images copied to the clipboard**: click **Allow**. Chrome remembers it per host (once for `system.netsuite.com`, once for each account's own host where a code is asked). If it was blocked: the padlock left of the address > Site settings > Clipboard > Allow.
+
+Bitwarden can't fill the code itself on page load: its help says it does not fill a TOTP code on page load, only from the context menu, a keyboard shortcut or its inline menu, each a click or a key press. So the clipboard it fills is what the userscript reads, and Tampermonkey has no clipboard-reading API of its own (only `GM_setClipboard`), so it uses Chrome's own, with the permission above.
+
+**Turning it off**: click the Tampermonkey icon and switch **nh: NetSuite sign-in** off (or remove it in Tampermonkey's dashboard). To take back the clipboard permission: Site settings > Clipboard > Block or Reset.
+
+Tests: `py -m unittest toolkits/netsuite/tests/test_signin.py` checks its limits from its text and `nh login`; `node toolkits/netsuite/tests/signin_browser.js` runs it in a headless Chromium against fake login and two-factor pages (needs Node and Playwright; see the file).
 
 ## SDF deploys (`sdf.py`)
 
