@@ -216,6 +216,40 @@ async function test(name, fn) {
     await p.done();
   });
 
+  // integrator.io's email step as read live: a required-field "*" in a span with an error colour class, and an input
+  // whose class string holds Tailwind error variants. Neither is an error message.
+  const LIVE_EMAIL = '<label class="text-sm flex items-center gap-x-2xs font-medium" for="metaEmail">Email ' +
+    '<span class="text-semantic-error">*</span></label><input id="metaEmail" type="email" autocomplete="username" ' +
+    'data-test="email" class="ring-offset-background placeholder:text-default-disabled peer flex w-full bg-surface ' +
+    'aria-invalid:border-semantic-error aria-invalid:ring-semantic-error focus-visible:ring-error error:border-error ' +
+    'data-[error=true]:text-semantic-error">';
+  const live = (o) => app(o).replace(
+    '<label for="metaEmail">Email *</label><input id="metaEmail" type="email" autocomplete="username">', LIVE_EMAIL);
+
+  await test("live markup: a red required-field * and error-styled input classes are not an error, so it signs in",
+    async () => {
+      const html = live();
+      assert.ok(html.includes("text-semantic-error"), "the live markup is in the page");
+      const p = await open(`${HOME}/signin`, {html});
+      await check(p, {why: "filled the password, clicked Sign in", steps: ["email", "password"]});
+      filledRight(p);
+      await p.done();
+    });
+
+  await test("live markup with a real message (an error class with words): stops", async () => {
+    const html = live().replace('<div id="root"></div>',
+      '<div id="root"></div><div class="error">Email not found</div>');
+    const p = await open(`${HOME}/signin`, {html});
+    await check(p, {why: "error message on the page, sign in yourself", steps: []});
+    await p.done();
+  });
+
+  await test("an alert holding only a * is not an error", async () => {
+    const p = await open(`${HOME}/signin`, {html: app({error: "*"})});
+    await check(p, {why: "filled the password, clicked Sign in", steps: ["email", "password"]});
+    await p.done();
+  });
+
   await test("wrong password: one try, and a reload of the same tab tries nothing again", async () => {
     const p = await open(`${HOME}/signin`, {html: app({after: "error"})});
     await check(p, {why: "filled the password, clicked Sign in", steps: ["email", "password"]});

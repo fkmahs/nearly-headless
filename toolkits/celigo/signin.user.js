@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         nh: integrator.io sign-in
 // @namespace    nearly-headless
-// @version      1.0.0
+// @version      1.0.1
 // @description  Signs in to integrator.io from a local secrets file: fills the email and clicks Continue once, fills the password and clicks Sign in once, then stops. Generated on this laptop by `nh login install celigo`.
 // @match        https://integrator.io/*
 // @match        https://eu.integrator.io/*
@@ -100,16 +100,26 @@
     return Array.prototype.slice.call(scope.querySelectorAll(selector)).filter(test || shown);
   }
 
-  // An error the page shows (a wrong password, a lock, an unknown email): visible, with text of its own, not a wrapper
-  // holding fields or buttons; or error words in the form's own text.
+  // An error the page shows (a wrong password, a lock, an unknown email): a visible message with words in it (not a
+  // required-field "*"), never a field, button or a wrapper holding them; or error words in the form's own text.
+  // A message is an alert (role="alert", aria-live="assertive"), an id naming an error, or a whole class name that is
+  // one ("error", "error-message"): a colour class ("text-semantic-error") or a styling variant
+  // ("aria-invalid:border-error") is not.
   var ERROR_TEXT = /\b(invalid|incorrect|locked|too many|try again|not valid|failed|disabled|suspended)\b/i;
-  var ERROR_BOX = /(^|[-_\s])(error|errors|errormsg|error-?message|alert-danger)([-_\s]|$)/i;
+  var ERROR_ID = /(^|[-_\s])(error|errors|errormsg|error-?message|alert-danger)([-_\s]|$)/i;
+  var ERROR_CLASS = /^(error|errors|errormsg|error-?message|alert-danger|alert-error)$/i;
   function errorShown(doc, near) {
     var boxes = all(doc, '[role="alert"], [aria-live="assertive"], [class*="error" i], [id*="error" i]')
       .filter(function (b) {
+        if (/^(INPUT|BUTTON|SELECT|TEXTAREA|OPTION|LABEL)$/.test(b.tagName) ||
+          b.querySelector("input, button, select, textarea")) {
+          return false;
+        }
         var named = b.getAttribute("role") === "alert" || b.getAttribute("aria-live") === "assertive" ||
-          ERROR_BOX.test(b.getAttribute("class") || "") || ERROR_BOX.test(b.id || "");
-        return named && !b.querySelector("input, button, select, textarea") && b.textContent.trim().length > 0;
+          ERROR_ID.test(b.id || "") || String(b.getAttribute("class") || "").split(/\s+/).some(function (c) {
+            return ERROR_CLASS.test(c);
+          });
+        return named && /[a-z]{2,}/i.test(b.textContent || "");
       });
     if (boxes.length) {
       return "error message on the page";
