@@ -74,14 +74,20 @@ py <nearly-headless>/toolkits/netsuite/query.py --env prod --file q.sql --out ou
 
 ## Sign-in with no agent
 
+**The rule for every sign-in script:** filling is always the owner's password manager, never an agent or a script; a script only clicks buttons, and agents stay out of sign-in. The one exception is the two-factor code: the password manager can't fill it on page load, so this script pastes the code the password manager itself copied (below). One click-only script per software, each built like this one.
+
 For a laptop whose password manager (Bitwarden, say) fills NetSuite's login page on page load and copies the account's 6-digit code to the clipboard as it does. The userscript `signin.user.js`, in Tampermonkey, does the two clicks that are left, inside Chrome, with no agent and no judgment:
 
 - **login**: on the login page, once the email and password fields are both filled, it clicks Log In once.
-- **fill-2fa**: on the two-factor page that follows, it reads the clipboard; if that is exactly 6 digits, it puts it in the code field, ticks "Trust this device" if the page has it, and submits once.
+- **fill-2fa**: on the two-factor page that follows (`/app/login/secure/loginchallenge/entry.nl`), it reads the clipboard; if that is exactly 6 digits, it puts it in the code field, ticks "Trust this device" if the page has it, and submits once.
 
 Then it stops. No loops, no retries: if the fields are still empty after 10 seconds, the clipboard isn't exactly 6 digits, the page shows an error, or the same step already ran in that tab in the last 2 minutes (a failed sign-in reloads the page), it does nothing and leaves the page to you, since repeated tries risk a lockout.
 
+Each run says why it stopped, with no secrets: one console line such as `nh signin: 2fa left: no code field (2 inputs, 0 code-like)`, and the same words in the page's `data-nh-signin` attribute (on `<html>`; Inspect shows it). Fixed words and small counts only: never a field's value, the clipboard or the code.
+
 What it never does: run anywhere but `https://netsuite.com` or a host ending in `.netsuite.com` (its `@match` lines, and again in its code by exact host suffix); read the password beyond checking the field isn't empty; keep, log, send or show the password or the code; read the clipboard on any page but the two-factor one; make a network call (`@grant none`, no `@connect`). It holds no account addresses or credentials: the password manager stays the only source.
+
+**Copying it for another software**: keep its four parts and change only the page logic: the host guard (`allowed`, `@match` plus the same exact suffix check in code), the one-try marks (`doneRecently` / `markDone`, a time per step in the tab's sessionStorage), the reason line (`report`), and one function per page that only clicks. Its tests (`tests/test_signin.py`, `tests/signin_browser.js`) show what to check.
 
 `nh login`:
 

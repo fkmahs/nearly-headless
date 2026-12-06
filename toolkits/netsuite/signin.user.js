@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         nh: NetSuite sign-in
 // @namespace    nearly-headless
-// @version      1.0.0
+// @version      1.1.0
 // @description  After the password manager fills NetSuite's sign-in page: clicks Log In once, then on the two-factor page pastes a 6-digit code from the clipboard, ticks "trust this device" and submits once. Then stops.
 // @match        https://netsuite.com/*
 // @match        https://*.netsuite.com/*
@@ -20,6 +20,8 @@
 //             "trust this device" if it is there, submit once
 // It never reads the password beyond checking the field isn't empty, never keeps, logs, sends or shows the password
 // or the code, reads the clipboard only on the two-factor page, and makes no network calls.
+// Each run says why it stopped, in one console line ("nh signin: 2fa left: no code field (3 inputs)") and in the
+// page's data-nh-signin attribute: fixed words and small counts only, never a value, the clipboard or the code.
 (function (win) {
   "use strict";
 
@@ -38,8 +40,8 @@
     return !!(el && !el.disabled && el.getClientRects().length && win.getComputedStyle(el).visibility !== "hidden");
   }
 
-  function all(doc, selector) {
-    return Array.prototype.slice.call(doc.querySelectorAll(selector)).filter(visible);
+  function all(scope, selector) {
+    return Array.prototype.slice.call(scope.querySelectorAll(selector)).filter(visible);
   }
 
   function words(el) {  // what a person reads for a field or button: its label, name, placeholder, text
@@ -51,18 +53,31 @@
     return parts.filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
   }
 
-  // An error NetSuite shows (a wrong password, a wrong or expired code, a lock): the step is not done again.
+  // An error NetSuite shows (a wrong password, a wrong or expired code, a lock): the step is not done again. It counts
+  // only when it can be seen and says something: a visible alert or error message with text of its own (not a
+  // wrapper holding fields or buttons, not an empty slot), or error words in the form's own text.
   var ERROR_TEXT = /\b(invalid|incorrect|locked|too many|try again|not valid|failed)\b/i;
-  function errorShown(doc) {
-    var boxes = all(doc, '[role="alert"], .error, .errorMsg, [class*="error" i], [id*="error" i]');
-    if (boxes.some(function (b) { return b.textContent.trim().length > 0; })) {
-      return true;
+  var ERROR_BOX = /(^|[-_\s])(error|errors|errormsg|error-?message|alert-danger)([-_\s]|$)/i;
+  function errorShown(doc, near) {
+    var boxes = all(doc, '[role="alert"], [aria-live="assertive"], [class*="error" i], [id*="error" i]')
+      .filter(function (b) {
+        var named = b.getAttribute("role") === "alert" || b.getAttribute("aria-live") === "assertive" ||
+          ERROR_BOX.test(b.getAttribute("class") || "") || ERROR_BOX.test(b.id || "");
+        return named && !b.querySelector("input, button, select, textarea") && b.textContent.trim().length > 0;
+      });
+    if (boxes.length) {
+      return "error message on page";
     }
-    return ERROR_TEXT.test(doc.body ? doc.body.innerText || "" : "");
+    var form = near && (near.form || near.parentElement);
+    return form && ERROR_TEXT.test(form.innerText || "") ? "error words in the form" : "";
   }
 
   function onSignInPath(loc) {  // NetSuite's sign-in pages sit under a path with "login" in it
     return /login/i.test(loc.pathname);
+  }
+
+  function onChallengePath(loc) {  // the two-factor page: /app/login/secure/loginchallenge/entry.nl
+    return /\/loginchallenge\//i.test(loc.pathname);
   }
 
   function button(scope, pattern) {
@@ -83,29 +98,43 @@
     return emails.length === 1 && go ? {email: emails[0], password: passwords[0], go: go} : null;
   }
 
-  var CODE_FIELD = /code|otp|token|verif|totp|authenticat|one.time/i;
-  var TWO_FACTOR_PAGE = /verification code|authenticat|two.factor|2fa|one.time|security code/i;
-  function codeFields(doc) {
-    if (all(doc, 'input[type="password"]').length || !TWO_FACTOR_PAGE.test(doc.body ? doc.body.innerText || "" : "")) {
-      return null;
+  var CODE_FIELD = /code|otp|token|verif|totp|authenticat|one.time|passcode/i;
+  var TWO_FACTOR_PAGE = /verification code|authenticat|two.factor|2fa|one.time|security code|6.digit/i;
+  var GO_2FA = /^\s*(submit|verify|continue|next|log ?in|sign ?in|confirm)\s*$/i;
+  // The two-factor page's code field, submit button and trust box; {why} when it isn't one, or isn't clear enough.
+  function codeFields(doc, challenge) {
+    var text = doc.body ? doc.body.innerText || "" : "";
+    if (!challenge && (all(doc, 'input[type="password"]').length || !TWO_FACTOR_PAGE.test(text))) {
+      return {why: "not a two-factor page"};
     }
-    var inputs = all(doc, 'input[type="text"], input[type="tel"], input[type="number"], input:not([type])');
+    var types = 'input[type="text"], input[type="tel"], input[type="number"], input:not([type])' +
+      (challenge ? ', input[type="password"]' : "");  // a code field may hide what is typed
+    var inputs = all(doc, types);
     var named = inputs.filter(function (i) {
-      return i.getAttribute("autocomplete") === "one-time-code" || CODE_FIELD.test(words(i));
+      return i.getAttribute("autocomplete") === "one-time-code" || CODE_FIELD.test(words(i)) ||
+        (challenge && (i.getAttribute("inputmode") === "numeric" || i.maxLength === 6));
     });
     var code = named.length === 1 ? named[0] : named.length === 0 && inputs.length === 1 ? inputs[0] : null;
     if (!code) {
-      return null;
+      return {why: "no code field (" + Math.min(inputs.length, 9) + " inputs, " + Math.min(named.length, 9) +
+        " code-like)"};
     }
     var scope = code.form || doc;
-    var go = button(scope, /^\s*(submit|verify|continue|next|log ?in|sign ?in)\s*$/i);
+    var go = button(scope, GO_2FA);
+    if (!go && code.form) {  // else the form's one submit button, whatever it says
+      var submits = all(code.form, 'button[type="submit"], input[type="submit"], button:not([type])');
+      go = submits.length === 1 ? submits[0] : null;
+    }
+    if (!go) {
+      return {why: "no single submit button"};
+    }
     var trust = Array.prototype.slice.call(doc.querySelectorAll('input[type="checkbox"]')).filter(function (c) {
       return /trust/i.test(words(c) + " " + (c.parentElement ? c.parentElement.textContent : ""));
     });
-    return go ? {code: code, go: go, trust: trust.length === 1 ? trust[0] : null} : null;
+    return {code: code, go: go, trust: trust.length === 1 ? trust[0] : null};
   }
 
-  function doneRecently(win, step) {
+  function doneRecently(step) {
     try {
       var at = Number(win.sessionStorage.getItem(MARK + step) || 0);
       return at > 0 && Date.now() - at < ONCE_MS;
@@ -114,7 +143,7 @@
     }
   }
 
-  function markDone(win, step) {
+  function markDone(step) {
     try {
       win.sessionStorage.setItem(MARK + step, String(Date.now()));
       return true;
@@ -140,71 +169,102 @@
     });
   }
 
-  // login: click Log In once, when both fields are filled. Returns what it did, for the tests.
+  // login: click Log In once, when both fields are filled. Returns why it stopped.
   function login(doc, f) {
-    if (errorShown(doc) || doneRecently(win, "login")) {
-      return "left";
+    var error = errorShown(doc, f.password);
+    if (error) {
+      return "login left: " + error;
+    }
+    if (doneRecently("login")) {
+      return "login left: already done in this tab";
     }
     if (!(f.email.value.length > 0 && f.password.value.length > 0)) {
       return "waiting";
     }
-    if (!markDone(win, "login")) {
-      return "left";
+    if (!markDone("login")) {
+      return "login left: no tab storage";
     }
     f.go.click();
-    return "clicked";
+    return "login clicked";
   }
 
   // fill-2fa: one clipboard read; exactly 6 digits, or nothing.
   function fill2fa(doc, f) {
-    if (errorShown(doc) || doneRecently(win, "2fa") || !markDone(win, "2fa")) {
-      return Promise.resolve("left");
+    var error = errorShown(doc, f.code);
+    if (error) {
+      return Promise.resolve("2fa left: " + error);
+    }
+    if (doneRecently("2fa")) {
+      return Promise.resolve("2fa left: already done in this tab");
+    }
+    if (!markDone("2fa")) {
+      return Promise.resolve("2fa left: no tab storage");
     }
     return focused(doc).then(function (ok) {
-      return ok ? win.navigator.clipboard.readText() : "";
-    }).then(function (clip) {
-      if (!/^\d{6}$/.test(clip)) {
-        return "left";
+      if (!ok) {
+        return "2fa left: page never had focus";
       }
-      setValue(f.code, clip);
-      if (f.trust && !f.trust.checked) {  // a styled checkbox hides the box itself: then its label takes the click
-        var label = visible(f.trust) ? f.trust : (f.trust.labels || [])[0];
-        if (label) {
-          label.click();
+      return win.navigator.clipboard.readText().then(function (clip) {
+        if (!/^\d{6}$/.test(clip)) {
+          return "2fa left: clipboard is not 6 digits";
         }
-      }
-      f.go.click();
-      return "submitted";
-    }, function () {
-      return "left";  // the clipboard was refused or unreadable
+        setValue(f.code, clip);
+        if (f.trust && !f.trust.checked) {  // a styled checkbox hides the box itself: then its label takes the click
+          var label = visible(f.trust) ? f.trust : (f.trust.labels || [])[0];
+          if (label) {
+            label.click();
+          }
+        }
+        f.go.click();
+        return "2fa submitted" + (f.trust ? "" : " (no trust box)");
+      }, function () {
+        return "2fa left: clipboard refused or unreadable";
+      });
     });
+  }
+
+  function report(doc, why) {  // fixed words and small counts only: never a value, the clipboard or the code
+    try {
+      doc.documentElement.dataset.nhSignin = why;
+      win.console.info("nh signin: " + why);
+    } catch (e) {
+      // nothing more to do
+    }
+    return why;
   }
 
   // Watch the page for up to 10 seconds; act on the first sign-in page found, at most once, then stop.
   function start(guard) {
     var loc = win.location;
-    if (!(guard || allowed)(loc.protocol, loc.hostname) || !onSignInPath(loc)) {
-      return Promise.resolve("not here");
-    }
     var doc = win.document;
+    if (!(guard || allowed)(loc.protocol, loc.hostname) || !onSignInPath(loc)) {
+      return Promise.resolve("not here");  // nothing said on every other NetSuite page
+    }
+    var challenge = onChallengePath(loc);
     var until = Date.now() + WAIT_MS;
+    var last = "no sign-in page";
     return new Promise(function (resolve) {
       (function look() {
-        var f = loginFields(doc);
-        var said = f ? login(doc, f) : null;
-        if (said && said !== "waiting") {
-          return resolve(said);
-        }
-        var c = f ? null : codeFields(doc);
-        if (c) {
-          return fill2fa(doc, c).then(resolve);
+        var f = challenge ? null : loginFields(doc);
+        if (f) {
+          last = login(doc, f);
+          if (last !== "waiting") {
+            return resolve(last);
+          }
+          last = "login left: fields still empty";
+        } else {
+          var c = codeFields(doc, challenge);
+          if (c.code) {
+            return fill2fa(doc, c).then(resolve);
+          }
+          last = (challenge || c.why !== "not a two-factor page" ? "2fa left: " : "") + c.why;
         }
         if (Date.now() >= until) {
-          return resolve(said === "waiting" ? "fields still empty" : "no sign-in page");
+          return resolve(last);
         }
         win.setTimeout(look, STEP_MS);
       })();
-    });
+    }).then(function (why) { return report(doc, why); });
   }
 
   if (win.__nhSigninTest) {  // the kit's tests drive it with their own host guard

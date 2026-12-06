@@ -39,6 +39,26 @@ ${error ? `<div role="alert">${error}</div>` : ""}
 <script>window.__submits = 0;</script></body></html>`;
 }
 
+// The real two-factor page sits at /app/login/secure/loginchallenge/entry.nl; its markup isn't public, so these
+// variants cover what such a page may hold: a masked or numeric code field with no "code" label, a Submit or
+// Verify button, a field wrapper whose class says "error", an empty error slot, a hidden error, and "failed" in
+// text outside the form.
+function challenge({field = '<input id="uif56" type="password" maxlength="6" autocomplete="off">', go = "Submit",
+  extra = "", inForm = ""} = {}) {
+  return `<!doctype html><html><body><h1>Logging in to Example</h1>
+<div class="uir-message error-message"></div>
+<div class="error" style="display:none">Invalid code</div>
+<form onsubmit="event.preventDefault(); window.__submits++;">
+  <div class="uir-field-wrapper has-error">${field}</div>
+  <label><input id="t1" type="checkbox"> Trust this device for 30 days</label>
+  ${inForm}
+  <button type="submit">${go}</button>
+</form>
+${extra}
+<p>Login failed before? Contact your administrator.</p>
+<script>window.__submits = 0;</script></body></html>`;
+}
+
 let browser;
 let failures = 0;
 const results = [];
@@ -70,6 +90,9 @@ async function page(url, html, {clipboard = null} = {}) {
     await p.evaluate((t) => navigator.clipboard.writeText(t), clipboard);
   }
   p.requests = requests;
+  p.clip = clipboard;
+  p.logs = [];
+  p.on("console", (m) => p.logs.push(m.text()));
   p.done = () => context.close();
   return p;
 }
@@ -78,13 +101,34 @@ async function page(url, html, {clipboard = null} = {}) {
 async function drive(p, guard = "() => true") {
   await p.evaluate(() => { window.__nhSigninTest = true; });
   await p.addScriptTag({content: SCRIPT});
-  return p.evaluate(`window.__nhSignin.start(${guard})`);
+  const why = await p.evaluate(`window.__nhSignin.start(${guard})`);
+  await p.waitForTimeout(100);  // console lines arrive a moment later
+  const said = await p.evaluate(() => document.documentElement.dataset.nhSignin);
+  if (why !== "not here") {
+    assert.strictEqual(said, why, "the page attribute says why");
+    assert.ok(p.logs.includes(`nh signin: ${why}`), "one console line says why");
+  }
+  safe(p);
+  return why;
+}
+
+// What the script says never holds the clipboard, the code or any run of digits (only small counts).
+function safe(p) {
+  for (const line of p.logs.filter((l) => l.startsWith("nh signin")).concat(p.lastSaid || [])) {
+    assert.ok(!/\d{2,}/.test(line), `no digits in: ${line}`);
+    if (p.clip) {
+      assert.ok(!line.includes(p.clip), "the clipboard is never said");
+    }
+  }
 }
 
 // The userscript as Tampermonkey runs it: its own guard, starting by itself.
 async function asInstalled(p, ms = 1500) {
   await p.addScriptTag({content: SCRIPT});
   await p.waitForTimeout(ms);
+  p.lastSaid = [await p.evaluate(() => document.documentElement.dataset.nhSignin || "")];
+  safe(p);
+  return p.lastSaid[0];
 }
 
 const fill = (p) => p.evaluate(() => {  // what the password manager does on page load
@@ -112,6 +156,7 @@ async function test(name, fn) {
 const HOST = "https://system.netsuite.com";
 const LOGIN_URL = `${HOST}/pages/customerlogin.jsp`;
 const TWO_FA_URL = `${HOST}/app/login/secure/twofactor.nl`;
+const CHALLENGE_URL = "https://1234567.app.netsuite.com/app/login/secure/loginchallenge/entry.nl?src_dc=x&whence=";
 
 (async () => {
   browser = await chromium.launch({executablePath: process.env.CHROMIUM || undefined});
@@ -137,7 +182,7 @@ const TWO_FA_URL = `${HOST}/app/login/secure/twofactor.nl`;
 
   await test("login: fields empty for 10 seconds, so no click", async () => {
     const p = await page(LOGIN_URL, LOGIN);
-    assert.strictEqual(await drive(p), "fields still empty");
+    assert.strictEqual(await drive(p), "login left: fields still empty");
     assert.deepStrictEqual(await state(p), {submits: 0, reads: 0, code: undefined, trusted: undefined});
     await p.done();
   });
@@ -145,7 +190,7 @@ const TWO_FA_URL = `${HOST}/app/login/secure/twofactor.nl`;
   await test("login: only the email filled, so no click", async () => {
     const p = await page(LOGIN_URL, LOGIN);
     await p.fill("#email", "someone@example.com");
-    assert.strictEqual(await drive(p), "fields still empty");
+    assert.strictEqual(await drive(p), "login left: fields still empty");
     assert.strictEqual((await state(p)).submits, 0);
     await p.done();
   });
@@ -153,7 +198,7 @@ const TWO_FA_URL = `${HOST}/app/login/secure/twofactor.nl`;
   await test("login: both fields filled, so Log In is clicked once and the clipboard is never read", async () => {
     const p = await page(LOGIN_URL, LOGIN, {clipboard: "123456"});
     await fill(p);
-    assert.strictEqual(await drive(p), "clicked");
+    assert.strictEqual(await drive(p), "login clicked");
     await p.waitForTimeout(1000);
     const s = await state(p);
     assert.strictEqual(s.submits, 1);
@@ -164,7 +209,7 @@ const TWO_FA_URL = `${HOST}/app/login/secure/twofactor.nl`;
   await test("login: fields filled two seconds after load, so it waits and clicks once", async () => {
     const p = await page(LOGIN_URL, LOGIN);
     setTimeout(() => fill(p), 2000);
-    assert.strictEqual(await drive(p), "clicked");
+    assert.strictEqual(await drive(p), "login clicked");
     assert.strictEqual((await state(p)).submits, 1);
     await p.done();
   });
@@ -172,10 +217,10 @@ const TWO_FA_URL = `${HOST}/app/login/secure/twofactor.nl`;
   await test("login: the same tab again within 2 minutes (a failed sign-in reloads), so no second click", async () => {
     const p = await page(LOGIN_URL, LOGIN);
     await fill(p);
-    assert.strictEqual(await drive(p), "clicked");
+    assert.strictEqual(await drive(p), "login clicked");
     await p.reload();
     await fill(p);
-    assert.strictEqual(await drive(p), "left");
+    assert.strictEqual(await drive(p), "login left: already done in this tab");
     assert.strictEqual((await state(p)).submits, 0);
     await p.done();
   });
@@ -186,7 +231,7 @@ const TWO_FA_URL = `${HOST}/app/login/secure/twofactor.nl`;
       document.getElementById("msg").textContent = "You have entered an invalid email address or password.";
     });
     await fill(p);
-    assert.strictEqual(await drive(p), "left");
+    assert.strictEqual(await drive(p), "login left: error message on page");
     assert.strictEqual((await state(p)).submits, 0);
     await p.done();
   });
@@ -195,7 +240,7 @@ const TWO_FA_URL = `${HOST}/app/login/secure/twofactor.nl`;
     await test(`fill-2fa: clipboard ${JSON.stringify(clip)} is not exactly 6 digits, so nothing is filled or submitted`,
       async () => {
         const p = await page(TWO_FA_URL, twoFactor(), {clipboard: clip});
-        assert.strictEqual(await drive(p), "left");
+        assert.strictEqual(await drive(p), "2fa left: clipboard is not 6 digits");
         assert.deepStrictEqual(await state(p), {submits: 0, reads: 1, code: "", trusted: false});
         await p.done();
       });
@@ -203,7 +248,7 @@ const TWO_FA_URL = `${HOST}/app/login/secure/twofactor.nl`;
 
   await test("fill-2fa: clipboard of 6 digits, so it fills the code, ticks trust and submits once", async () => {
     const p = await page(TWO_FA_URL, twoFactor(), {clipboard: "042137"});
-    assert.strictEqual(await drive(p), "submitted");
+    assert.strictEqual(await drive(p), "2fa submitted");
     await p.waitForTimeout(1000);
     assert.deepStrictEqual(await state(p), {submits: 1, reads: 1, code: "042137", trusted: true});
     await p.done();
@@ -211,25 +256,87 @@ const TWO_FA_URL = `${HOST}/app/login/secure/twofactor.nl`;
 
   await test("fill-2fa: a styled trust box (box hidden, label shown) is ticked through its label", async () => {
     const p = await page(TWO_FA_URL, twoFactor({styled: true}), {clipboard: "042137"});
-    assert.strictEqual(await drive(p), "submitted");
+    assert.strictEqual(await drive(p), "2fa submitted");
     assert.deepStrictEqual(await state(p), {submits: 1, reads: 1, code: "042137", trusted: true});
     await p.done();
   });
 
   await test("fill-2fa: an error on the page, so the clipboard isn't read and nothing is submitted", async () => {
     const p = await page(TWO_FA_URL, twoFactor({error: "The code you entered is incorrect."}), {clipboard: "042137"});
-    assert.strictEqual(await drive(p), "left");
+    assert.strictEqual(await drive(p), "2fa left: error message on page");
     assert.deepStrictEqual(await state(p), {submits: 0, reads: 0, code: "", trusted: false});
     await p.done();
   });
 
   await test("fill-2fa: the same tab again within 2 minutes, so no second read or submit", async () => {
     const p = await page(TWO_FA_URL, twoFactor(), {clipboard: "042137"});
-    assert.strictEqual(await drive(p), "submitted");
+    assert.strictEqual(await drive(p), "2fa submitted");
     await p.reload();
     await p.evaluate(() => { window.__reads = 0; });
-    assert.strictEqual(await drive(p), "left");
+    assert.strictEqual(await drive(p), "2fa left: already done in this tab");
     assert.strictEqual((await state(p)).submits, 0);
+    await p.done();
+  });
+
+  await test("challenge page: a masked code field with no label, a Submit button, harmless error-ish markup: submits",
+    async () => {
+      const p = await page(CHALLENGE_URL, challenge(), {clipboard: "987654"});
+      assert.strictEqual(await drive(p), "2fa submitted");
+      assert.deepStrictEqual(await state(p), {submits: 1, reads: 1, code: "987654", trusted: true});
+      await p.done();
+    });
+
+  await test("challenge page: a numeric field and a Verify button: submits", async () => {
+    const p = await page(CHALLENGE_URL, challenge({field: '<input id="uif56" type="tel" inputmode="numeric">',
+      go: "Verify"}), {clipboard: "987654"});
+    assert.strictEqual(await drive(p), "2fa submitted");
+    assert.strictEqual((await state(p)).submits, 1);
+    await p.done();
+  });
+
+  await test("challenge page: a button with other words is still the form's one submit button", async () => {
+    const p = await page(CHALLENGE_URL, challenge({go: "Go"}), {clipboard: "987654"});
+    assert.strictEqual(await drive(p), "2fa submitted");
+    await p.done();
+  });
+
+  await test("challenge page: two unlabelled fields, so it says why and does nothing", async () => {
+    const two = '<input type="text"><input type="text">';
+    const p = await page(CHALLENGE_URL, challenge({field: two}), {clipboard: "987654"});
+    assert.strictEqual(await drive(p), "2fa left: no code field (2 inputs, 0 code-like)");
+    assert.strictEqual((await state(p)).reads, 0);
+    await p.done();
+  });
+
+  await test("challenge page: an error in the form, so the clipboard isn't read", async () => {
+    const p = await page(CHALLENGE_URL, challenge({inForm: "<span>The code is incorrect.</span>"}),
+      {clipboard: "987654"});
+    assert.strictEqual(await drive(p), "2fa left: error words in the form");
+    assert.deepStrictEqual(await state(p), {submits: 0, reads: 0, code: "", trusted: false});
+    await p.done();
+  });
+
+  await test("challenge page: a visible alert, so the clipboard isn't read", async () => {
+    const p = await page(CHALLENGE_URL, challenge({extra: '<div role="alert">Too many attempts.</div>'}),
+      {clipboard: "987654"});
+    assert.strictEqual(await drive(p), "2fa left: error message on page");
+    assert.strictEqual((await state(p)).reads, 0);
+    await p.done();
+  });
+
+  for (const clip of ["98765", "9876543", "98 7654", "abcdef"]) {
+    await test(`challenge page: clipboard ${JSON.stringify(clip)}: says why, never the clipboard`, async () => {
+      const p = await page(CHALLENGE_URL, challenge(), {clipboard: clip});
+      assert.strictEqual(await drive(p), "2fa left: clipboard is not 6 digits");
+      assert.strictEqual((await state(p)).code, "");
+      await p.done();
+    });
+  }
+
+  await test("as installed: the challenge page submits once and says so in the page", async () => {
+    const p = await page(CHALLENGE_URL, challenge(), {clipboard: "987654"});
+    assert.strictEqual(await asInstalled(p), "2fa submitted");
+    assert.strictEqual((await state(p)).submits, 1);
     await p.done();
   });
 

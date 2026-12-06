@@ -40,17 +40,25 @@ class UserscriptLimits(unittest.TestCase):
         self.assertNotIn("@connect", HEADER)
         self.assertNotIn("@require", HEADER)
         for banned in ("fetch", "XMLHttpRequest", "GM_", "GM.", "sendBeacon", "WebSocket", "EventSource", "Image(",
-                       "console.", "localStorage", "indexedDB", "document.cookie", "postMessage", "eval(",
+                       "localStorage", "indexedDB", "document.cookie", "postMessage", "eval(",
                        "Function(", "window.open", "location.href", "location.assign", ".submit()", "writeText",
                        "innerHTML", "alert(", "setAttribute"):
             self.assertNotIn(banned, CODE, banned)
+
+    def test_it_says_why_only_in_one_place_and_only_its_own_words(self):
+        self.assertEqual(CODE.count("console."), 1)
+        report = CODE[CODE.index("function report"):CODE.index("function start")]
+        self.assertIn('win.console.info("nh signin: " + why)', report)
+        self.assertIn("dataset.nhSignin = why", report)
+        self.assertEqual(CODE.count("report("), 2)  # its definition and the one call, with start's reason
+        self.assertNotRegex(CODE, r"\+\s*(clip|f\.code\.value|code\.value)")  # no reason holds the code
 
     def test_the_password_is_only_checked_for_being_non_empty(self):
         self.assertEqual(re.findall(r"password[\w.\]\[]*\.value[^;)&]*", CODE), ["password.value.length > 0"])
         self.assertNotRegex(CODE, r"=\s*[\w.]*password[\w.]*\.value\b")
 
     def test_the_clipboard_is_read_only_on_the_two_factor_page(self):
-        self.assertEqual(CODE.count("clipboard"), 1)
+        self.assertEqual(CODE.count("navigator.clipboard"), 1)
         fill = CODE[CODE.index("function fill2fa"):CODE.index("function start")]
         self.assertIn("navigator.clipboard.readText()", fill)
         self.assertIn(r"/^\d{6}$/.test(clip)", fill)
