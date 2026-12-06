@@ -3,6 +3,7 @@ Claude's and Codex's folders are temp folders; the real ~/.claude is never read 
 
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -129,6 +130,18 @@ class System(unittest.TestCase):
         self.assertEqual(rows({})["Compact window"], f"{upkeep.WINDOW_DEFAULT:,} tokens")
         self.assertEqual(rows({})["Phone push"], "On")
         self.assertEqual(rows({"auto_update": False, "repos": {"a": {}, "b": {}}})["Repos"], "2")
+
+    def test_the_kits_pages_label_buttons_in_plain_words(self):
+        """docs/design-references.md: a button's label is a verb and its object, never a trailing "..." or "…"."""
+        def trailing_dots(html):  # each <button> and <a class="btn..."> whose label ends in dots
+            return [label for tag, attrs, inner in re.findall(r"<(button|a)\b([^>]*)>(.*?)</\1>", html, re.S)
+                    if (tag == "button" or "btn" in attrs)
+                    for label in [re.sub(r"<[^>]*>", "", inner).strip()] if re.search(r"(\.\.\.|…|&hellip;)$", label)]
+        self.assertEqual(trailing_dots('<button class="btn">Export CSV...</button><a class="btn">Open…</a>'),
+                         ["Export CSV...", "Open…"])  # the check still catches one
+        found = [f"{p.relative_to(KIT)}: {label}" for p in [*KIT.glob("wk/*.html"), *KIT.glob("apps/**/*.html")]
+                 for label in trailing_dots(p.read_text(encoding="utf-8"))]
+        self.assertEqual(found, [])
 
 
 if __name__ == "__main__":
