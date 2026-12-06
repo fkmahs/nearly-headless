@@ -143,6 +143,63 @@ const state = (p) => p.evaluate(() => ({
   code: (document.getElementById("uif56") || {}).value, trusted: (document.getElementById("t1") || {}).checked,
 }));
 
+// A login page like NetSuite's: Log In disabled until both fields hold something. The page plays the password
+// manager itself: from load number fillOn on, it fills the fields half a second after loading (only the email with
+// emailOnly). Loads and submits are counted across reloads in the tab's own storage.
+function loginPage({fillOn = 0, emailOnly = false, error = ""} = {}) {
+  return `<!doctype html><html><body><h1>Log in</h1>
+<div id="msg" class="error-message">${error}</div>
+<form id="f" onsubmit="event.preventDefault(); sessionStorage.setItem('submits', Number(sessionStorage.getItem('submits') || 0) + 1);">
+  <label for="email">Email address</label><input id="email" name="email" type="email">
+  <label for="password">Password</label><input id="password" name="password" type="password">
+  <button id="login-submit" type="submit" disabled>Log In</button>
+</form>
+<script>
+  const b = document.getElementById("login-submit");
+  const email = document.getElementById("email");
+  const password = document.getElementById("password");
+  document.getElementById("f").addEventListener("input", () => { b.disabled = !(email.value && password.value); });
+  const n = Number(sessionStorage.getItem("loads") || 0) + 1;
+  sessionStorage.setItem("loads", n);
+  if (${fillOn} && n >= ${fillOn}) {
+    setTimeout(() => {
+      email.value = "someone@example.com";
+      if (!${emailOnly}) { password.value = "not-a-real-password"; }
+      email.dispatchEvent(new Event("input", {bubbles: true}));
+    }, 500);
+  }
+</script></body></html>`;
+}
+
+// The userscript as installed, run on every load of one tab (reloads included) once the page is parsed. Returns how
+// often the page was loaded, what the script said in the console and in the page at the end, and the submits.
+async function loads(html, ms = 48000, before = null, url = LOGIN_URL) {
+  const context = await browser.newContext();
+  let hits = 0;
+  await context.route("**/*", (route) => {
+    if (route.request().url() === url) {
+      hits++;
+      return route.fulfill({status: 200, contentType: "text/html", body: html});
+    }
+    return route.abort();
+  });
+  if (before) {
+    await context.addInitScript(before);
+  }
+  await context.addInitScript({content: `addEventListener("DOMContentLoaded", () => {\n${SCRIPT}\n});`});
+  const p = await context.newPage();
+  const logs = [];
+  p.on("console", (m) => logs.push(m.text()));
+  await p.goto(url);
+  await p.waitForTimeout(ms);
+  const [said, submits] = await p.evaluate(() => [document.documentElement.dataset.nhSignin || "",
+    Number(sessionStorage.getItem("submits") || window.__submits || 0)]);
+  await context.close();
+  const lines = logs.filter((l) => l.startsWith("nh signin"));
+  safe({logs: lines, lastSaid: [said]});
+  return {hits, said, submits, lines};
+}
+
 async function test(name, fn) {
   try {
     await fn();
@@ -180,20 +237,54 @@ const CHALLENGE_URL = "https://1234567.app.netsuite.com/app/login/secure/loginch
     await p.done();
   });
 
-  await test("login: fields empty for 10 seconds, so no click", async () => {
-    const p = await page(LOGIN_URL, LOGIN);
-    assert.strictEqual(await drive(p), "login left: fields still empty");
-    assert.deepStrictEqual(await state(p), {submits: 0, reads: 0, code: undefined, trusted: undefined});
-    await p.done();
-  });
-
-  await test("login: only the email filled, so no click", async () => {
-    const p = await page(LOGIN_URL, LOGIN);
-    await p.fill("#email", "someone@example.com");
-    assert.strictEqual(await drive(p), "login left: fields still empty");
-    assert.strictEqual((await state(p)).submits, 0);
-    await p.done();
-  });
+  // Reloading an unfilled login page: each load waits 10 seconds, so these run side by side.
+  await Promise.all([
+    test("reload: a login page that stays empty reloads exactly 3 times, then stops and says why", async () => {
+      const r = await loads(loginPage());
+      assert.strictEqual(r.hits, 4, "the first load and 3 reloads");
+      assert.deepStrictEqual(r.lines, ["(reload 1 of 3)", "(reload 2 of 3)", "(reload 3 of 3)", ", gave up after 3 reloads"]
+        .map((t) => `nh signin: login left: fields still empty${t.startsWith(",") ? "" : " "}${t}`));
+      assert.strictEqual(r.said, "login left: fields still empty, gave up after 3 reloads");
+      assert.strictEqual(r.submits, 0);
+    }),
+    test("reload: only the email filled also reloads, and the same 3 times", async () => {
+      const r = await loads(loginPage({fillOn: 1, emailOnly: true}));
+      assert.strictEqual(r.hits, 4);
+      assert.strictEqual(r.said, "login left: fields still empty, gave up after 3 reloads");
+      assert.strictEqual(r.submits, 0);
+    }),
+    test("reload: filled on the 2nd load, so Log In is clicked once and nothing reloads after", async () => {
+      const r = await loads(loginPage({fillOn: 2}), 30000);
+      assert.strictEqual(r.hits, 2);
+      assert.deepStrictEqual(r.lines, ["nh signin: login left: fields still empty (reload 1 of 3)",
+        "nh signin: login clicked"]);
+      assert.strictEqual(r.submits, 1);
+    }),
+    test("reload: an error on the page, so no reload and no click", async () => {
+      const r = await loads(loginPage({error: "Invalid email or password"}), 15000);
+      assert.strictEqual(r.hits, 1);
+      assert.strictEqual(r.said, "login left: error message on page");
+      assert.strictEqual(r.submits, 0);
+    }),
+    test("reload: after Log In was clicked in this tab, an empty login page never reloads", async () => {
+      const r = await loads(loginPage(), 15000, () => sessionStorage.setItem("nh-signin-login", String(Date.now())));
+      assert.strictEqual(r.hits, 1);
+      assert.strictEqual(r.said, "login left: already done in this tab");
+    }),
+    test("reload: the two-factor page never reloads, even with no code field found", async () => {
+      const r = await loads(challenge({field: ""}), 15000, null, CHALLENGE_URL);
+      assert.strictEqual(r.hits, 1);
+      assert.strictEqual(r.said, "2fa left: no code field (0 inputs, 0 code-like)");
+      assert.strictEqual(r.submits, 0);
+    }),
+    test("reload: filled but the Log In button stays disabled, so no click and no reload", async () => {
+      const html = loginPage({fillOn: 1}).replace("b.disabled = !(", "b.disabled = true || !(");
+      const r = await loads(html, 15000);
+      assert.strictEqual(r.hits, 1);
+      assert.strictEqual(r.said, "login left: Log In button stays disabled");
+      assert.strictEqual(r.submits, 0);
+    }),
+  ]);
 
   await test("login: both fields filled, so Log In is clicked once and the clipboard is never read", async () => {
     const p = await page(LOGIN_URL, LOGIN, {clipboard: "123456"});

@@ -81,7 +81,8 @@ For a laptop whose password manager (Bitwarden, say) fills NetSuite's login page
 - **login**: on the login page, once the email and password fields are both filled, it clicks Log In once.
 - **fill-2fa**: on the two-factor page that follows (`/app/login/secure/loginchallenge/entry.nl`), it reads the clipboard; if that is exactly 6 digits, it puts it in the code field, ticks "Trust this device" if the page has it, and submits once.
 
-Then it stops. No loops, no retries: if the fields are still empty after 10 seconds, the clipboard isn't exactly 6 digits, the page shows an error, or the same step already ran in that tab in the last 2 minutes (a failed sign-in reloads the page), it does nothing and leaves the page to you, since repeated tries risk a lockout.
+Then it stops. No retries: if the clipboard isn't exactly 6 digits, the page shows an error, or the same step already ran in that tab in the last 2 minutes (a failed sign-in reloads the page), it does nothing and leaves the page to you, since repeated tries risk a lockout.
+The one exception: it reloads an unfilled login page up to 3 times (the password manager's fill on page load is flaky); a reload submits nothing, and never happens after an error, after Log In was clicked, or on the two-factor page.
 
 Each run says why it stopped, with no secrets: one console line such as `nh signin: 2fa left: no code field (2 inputs, 0 code-like)`, and the same words in the page's `data-nh-signin` attribute (on `<html>`; Inspect shows it). Fixed words and small counts only: never a field's value, the clipboard or the code.
 

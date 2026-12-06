@@ -63,6 +63,13 @@ class UserscriptLimits(unittest.TestCase):
         self.assertIn("navigator.clipboard.readText()", fill)
         self.assertIn(r"/^\d{6}$/.test(clip)", fill)
 
+    def test_it_reloads_only_an_unfilled_login_page_and_at_most_3_times(self):
+        self.assertEqual(CODE.count("location.reload()"), 1)
+        self.assertIn("var MAX_RELOADS = 3;", CODE)
+        start = CODE[CODE.index("function start"):]
+        self.assertIn("if (last === EMPTY) {", start)  # never the two-factor page, an error or a clicked Log In
+        self.assertIn('setItem(MARK + "reloads", (count + 1) + ":" + first)', CODE)  # a count and a time only
+
     def test_no_account_address_is_in_the_script(self):
         self.assertIsNone(re.search(r"\d+[\w-]*\.app\.netsuite\.com", SCRIPT, re.I))
         self.assertEqual(re.findall(r"https://[^\s\"']+", SCRIPT),

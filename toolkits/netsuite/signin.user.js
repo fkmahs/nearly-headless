@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         nh: NetSuite sign-in
 // @namespace    nearly-headless
-// @version      1.1.1
-// @description  After the password manager fills NetSuite's sign-in page: clicks Log In once, then on the two-factor page pastes a 6-digit code from the clipboard, ticks "trust this device" and submits once. Then stops.
+// @version      1.2.0
+// @description  After the password manager fills NetSuite's sign-in page (reloading an unfilled one up to 3 times): clicks Log In once, then on the two-factor page pastes a 6-digit code from the clipboard, ticks "trust this device" and submits once. Then stops.
 // @match        https://netsuite.com/*
 // @match        https://*.netsuite.com/*
 // @grant        none
@@ -12,9 +12,11 @@
 // @downloadURL  https://raw.githubusercontent.com/fkmahs/nearly-headless/main/toolkits/netsuite/signin.user.js
 // ==/UserScript==
 
-// Two halves, one per page, each acting at most once and then stopping (no loops, no retries: repeated tries risk a
-// lockout). Anything unexpected (fields still empty after 10 seconds, a clipboard that isn't exactly 6 digits, an
-// error on the page, the same step done in this tab in the last 2 minutes) means: do nothing, leave the page to you.
+// Two halves, one per page, each acting at most once and then stopping (no retries: repeated tries risk a lockout).
+// Anything unexpected (a clipboard that isn't exactly 6 digits, an error on the page, the same step done in this tab
+// in the last 2 minutes) means: do nothing, leave the page to you. The one exception: a login page whose fields are
+// still empty after 10 seconds (the password manager's fill on page load is flaky) is reloaded, at most 3 times per
+// tab within 5 minutes. A reload submits nothing; never after an error, after Log In was clicked, or on 2FA pages.
 //   login     on the login page, once the email and password fields are both filled, click Log In once
 //   fill-2fa  on the two-factor page, read the clipboard; if it is exactly 6 digits, put it in the code field, tick
 //             "trust this device" if it is there, submit once
@@ -28,7 +30,11 @@
   var WAIT_MS = 10000;  // how long the password manager gets to fill the fields
   var STEP_MS = 250;
   var ONCE_MS = 120000;  // a step done in this tab within this long is never done again (a failed sign-in reloads)
-  var MARK = "nh-signin-";  // sessionStorage key prefix: holds only the time a step was done
+  var MARK = "nh-signin-";  // sessionStorage key prefix: holds only the time a step was done, or a reload count
+  var MAX_RELOADS = 3;  // an unfilled login page is reloaded at most this often per tab ...
+  var RELOAD_MS = 300000;  // ... within this long of the first reload
+  var EMPTY = "login left: fields still empty";
+  var DISABLED = "login left: Log In button stays disabled";
 
   // Runs only on https pages of netsuite.com or a host ending in .netsuite.com. Never "contains".
   function allowed(protocol, hostname) {
@@ -36,12 +42,16 @@
     return protocol === "https:" && /^[a-z0-9.-]+$/.test(h) && (h === "netsuite.com" || h.endsWith(".netsuite.com"));
   }
 
-  function visible(el) {
-    return !!(el && !el.disabled && el.getClientRects().length && win.getComputedStyle(el).visibility !== "hidden");
+  function shown(el) {
+    return !!(el && el.getClientRects().length && win.getComputedStyle(el).visibility !== "hidden");
   }
 
-  function all(scope, selector) {
-    return Array.prototype.slice.call(scope.querySelectorAll(selector)).filter(visible);
+  function visible(el) {  // shown and usable
+    return shown(el) && !el.disabled;
+  }
+
+  function all(scope, selector, test) {
+    return Array.prototype.slice.call(scope.querySelectorAll(selector)).filter(test || visible);
   }
 
   function words(el) {  // what a person reads for a field or button: its label, name, placeholder, text
@@ -88,21 +98,24 @@
       .some(function (s) { return !!s && pattern.test(String(s).replace(/\s+/g, " ")); });
   }
 
-  function button(scope, pattern) {
-    var found = all(scope, 'button, input[type="submit"], input[type="button"], [role="button"]')
+  function button(scope, pattern, test) {
+    var found = all(scope, 'button, input[type="submit"], input[type="button"], [role="button"]', test)
       .filter(function (b) { return says(b, pattern); });
     return found.length === 1 ? found[0] : null;
   }
 
+  // The login page's fields and Log In button, found while shown even if disabled (a Log In button may stay disabled
+  // until both fields are filled).
   function loginFields(doc) {
-    var passwords = all(doc, 'input[type="password"]');
+    var passwords = all(doc, 'input[type="password"]', shown);
     if (passwords.length !== 1) {
       return null;
     }
     var form = passwords[0].form || doc;
-    var emails = all(form, 'input[type="email"], input[name="email"], input[id="email"], input[autocomplete="username"]');
+    var emails = all(form, 'input[type="email"], input[name="email"], input[id="email"], input[autocomplete="username"]',
+      shown);
     var go = doc.getElementById("login-submit");
-    go = visible(go) ? go : button(form, /^\s*(log ?in|sign ?in)\s*$/i);
+    go = shown(go) ? go : button(form, /^\s*(log ?in|sign ?in)\s*$/i, shown);
     return emails.length === 1 && go ? {email: emails[0], password: passwords[0], go: go} : null;
   }
 
@@ -177,7 +190,8 @@
     });
   }
 
-  // login: click Log In once, when both fields are filled. Returns why it stopped.
+  // login: click Log In once, when both fields are filled and the button can be used. Returns why it stopped, or
+  // EMPTY or DISABLED while it may still wait.
   function login(doc, f) {
     var error = errorShown(doc, f.password);
     if (error) {
@@ -187,7 +201,10 @@
       return "login left: already done in this tab";
     }
     if (!(f.email.value.length > 0 && f.password.value.length > 0)) {
-      return "waiting";
+      return EMPTY;
+    }
+    if (f.go.disabled) {
+      return DISABLED;
     }
     if (!markDone("login")) {
       return "login left: no tab storage";
@@ -231,6 +248,26 @@
     });
   }
 
+  // An unfilled login page, at the end of its wait: reload it, the reloads counted in this tab (a count and a time).
+  function reloadOrStop() {
+    try {
+      var kept = String(win.sessionStorage.getItem(MARK + "reloads") || "").split(":");
+      var count = Number(kept[0]) || 0;
+      var first = Number(kept[1]) || 0;
+      if (!(first > 0 && Date.now() - first < RELOAD_MS)) {
+        count = 0;
+        first = Date.now();
+      }
+      if (count >= MAX_RELOADS) {
+        return {why: EMPTY + ", gave up after " + MAX_RELOADS + " reloads"};
+      }
+      win.sessionStorage.setItem(MARK + "reloads", (count + 1) + ":" + first);
+      return {why: EMPTY + " (reload " + (count + 1) + " of " + MAX_RELOADS + ")", reload: true};
+    } catch (e) {
+      return {why: EMPTY + " (no tab storage)"};
+    }
+  }
+
   function report(doc, why) {  // fixed words and small counts only: never a value, the clipboard or the code
     try {
       doc.documentElement.dataset.nhSignin = why;
@@ -251,28 +288,39 @@
     var challenge = onChallengePath(loc);
     var until = Date.now() + WAIT_MS;
     var last = "no sign-in page";
+    var reload = false;
     return new Promise(function (resolve) {
       (function look() {
         var f = challenge ? null : loginFields(doc);
         if (f) {
-          last = login(doc, f);
-          if (last !== "waiting") {
+          last = login(doc, f);  // an error or a click in this tab ends it here, so neither ever reloads
+          if (last !== EMPTY && last !== DISABLED) {
             return resolve(last);
           }
-          last = "login left: fields still empty";
         } else {
           var c = codeFields(doc, challenge);
           if (c.code) {
             return fill2fa(doc, c).then(resolve);
           }
-          last = (challenge || c.why !== "not a two-factor page" ? "2fa left: " : "") + c.why;
+          last = challenge || c.why !== "not a two-factor page" ? "2fa left: " + c.why : "no login or two-factor fields";
         }
         if (Date.now() >= until) {
+          if (last === EMPTY) {  // only an unfilled login page, never the two-factor page
+            var r = reloadOrStop();
+            reload = !!r.reload;
+            last = r.why;
+          }
           return resolve(last);
         }
         win.setTimeout(look, STEP_MS);
       })();
-    }).then(function (why) { return report(doc, why); });
+    }).then(function (why) {
+      report(doc, why);
+      if (reload) {
+        win.location.reload();
+      }
+      return why;
+    });
   }
 
   if (win.__nhSigninTest) {  // the kit's tests drive it with their own host guard
