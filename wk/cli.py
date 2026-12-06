@@ -101,11 +101,12 @@ def parser() -> argparse.ArgumentParser:
                                "both are logged to merge-guard.log beside the settings file. Everything else is let "
                                "through. Always exits 0.")
 
-    sub.add_parser("browser-guard", help="Reminds a chat to keep the browser it picked (run by a Claude hook)",
+    sub.add_parser("browser-guard", help="Reminds a chat to select its browser directly, not list them again (run "
+                                         "by a Claude hook)",
                    description="Claude Code runs it before each select_browser or list_connected_browsers call, "
-                               "passing the call as JSON on stdin. When the chat already picked a browser and has "
-                               "worked in it since, Claude is reminded to keep that one; the call still runs. Always "
-                               "exits 0.")
+                               "passing the call as JSON on stdin. When the chat already selected a browser and has "
+                               "worked in it since, listing the browsers again gets a reminder to select the map's "
+                               "browser directly; selecting is never reminded; the call still runs. Always exits 0.")
 
     s = sub.add_parser("browser", help="Which browser, signed in as which account, each site is used in (set, list, "
                                        "clear)",
@@ -194,19 +195,23 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--at", default="", help="with --checked: when its read started, e.g. 2026-11-04T10:30+05:00 "
                                             "(no zone: local time)")
 
-    s = sub.add_parser("login", help="Sign-in with no agent: install a sign-in userscript, or open a NetSuite "
-                                     "account's login page (install [celigo], <account>)",
-                       description="The userscript (toolkits/netsuite/signin.user.js, in Tampermonkey) finishes "
-                                   "NetSuite's sign-in in Chrome once the password manager fills it: Log In once, then "
-                                   "the 6-digit code from the clipboard and Submit once, then it stops "
-                                   "(toolkits/netsuite/README.md). install: open its install page in Chrome. <account>: "
-                                   "open that account's login page, as named under [netsuite.logins] in this laptop's "
-                                   "settings (never committed). Without either: list the accounts. install celigo: "
-                                   "write integrator.io's sign-in userscript on this laptop, reading the secrets file "
-                                   "beside the settings file (created empty if missing, never overwritten or printed), "
-                                   "and open it in Chrome to install (toolkits/celigo/README.md).")
-    s.add_argument("account", nargs="?", default="", help="install, or an account's name under [netsuite.logins]")
-    s.add_argument("software", nargs="?", default="", help="install only: celigo for integrator.io's sign-in")
+    s = sub.add_parser("login", help="Sign-in with no agent: open a client's saved sign-in address in Chrome, save "
+                                     "or remove one, or install a sign-in userscript ([<repo> [<site>]], save, remove, "
+                                     "install [celigo])",
+                       description="<repo> <site>: open the client's saved sign-in address in the owner's own Chrome "
+                                   "window, in the client's Chrome profile, where the password manager fills and the "
+                                   "userscript clicks (docs/signin.md); then wait 15 seconds. <repo>: list its sites. "
+                                   "No words: list every saved address. save <repo> <site> <address> [--profile]: save "
+                                   "the exact address the password manager has saved (signins.toml beside the settings "
+                                   "file, never committed). remove <repo> <site>: forget one. install: open the NetSuite "
+                                   "userscript's install page. install celigo: write integrator.io's sign-in userscript "
+                                   "on this laptop from the secrets file beside the settings file (created empty if "
+                                   "missing, never overwritten or printed) and open it to install. <name>: an older "
+                                   "[netsuite.logins] entry in the settings file.")
+    s.add_argument("words", nargs="*", help="<repo> [<site>], save <repo> <site> <address>, remove <repo> <site>, "
+                                            "install [celigo], or an older [netsuite.logins] name")
+    s.add_argument("--profile", default="", help="save: the client's Chrome profile folder, e.g. \"Profile 2\" "
+                                                 "(needed the first time for each client)")
 
     s = sub.add_parser("inbox", help="Messages routed to a list, each a link and one line (add, list, done, check)",
                        description="add: file a message for the list's supervisor; refused (exit 1) when its link "
@@ -551,16 +556,19 @@ def chrome() -> str:
     return ""
 
 
-def open_in_chrome(url: str, profile: str = "") -> None:
-    """Open an address in this laptop's Chrome (in the given profile folder), else the default browser."""
+def open_in_chrome(url: str, profile: str = "", chrome_only: bool = False) -> None:
+    """Open an address in this laptop's Chrome (in the given profile folder), else the default browser; chrome_only
+    refuses instead, so a client's page never opens in some other browser or profile."""
     import subprocess
     import webbrowser
+    from . import login
     program = chrome()
     if not program:
+        if chrome_only:
+            raise KitError("Chrome is not installed in a usual place on this laptop; nothing opened")
         webbrowser.open(url)
         return
-    subprocess.Popen([program] + ([f"--profile-directory={profile}"] if profile else []) + [url],
-                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    subprocess.Popen(login.chrome_command(program, url, profile), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
 # Sign-in userscripts that read their secrets from a file on this laptop. The kit holds only a template; `nh login
@@ -624,12 +632,50 @@ def install_local_signin(software: str, home: Path) -> dict:
             "filled": all(values.get(k) for k in spec["keys"])}
 
 
+LOGIN_USAGE = ("nh login [<repo> [<site>]] | save <repo> <site> <address> [--profile ...] | remove <repo> <site> | "
+               "install [celigo]")
+
+
 def _login(args, s, where: Path):
+    from . import login
+    words, first = list(args.words), (args.words or [""])[0]
+    if args.profile and first != "save":
+        raise KitError("only save takes --profile: " + login.save_hint())
     ns = s.get("netsuite") or {}
     logins, profile = ns.get("logins") or {}, str(ns.get("chrome_profile") or "")
-    if args.account == "install" and args.software:
-        r = install_local_signin(args.software, where.parent)
-        open_in_chrome(Path(r["script"]).as_uri(), str((s.get(args.software) or {}).get("chrome_profile") or ""))
+    if first == "save":
+        if len(words) != 4:
+            raise KitError("nh login save needs <repo> <site> <address>: " + login.save_hint())
+        e = login.save(s, where, *words[1:], args.profile)
+        return e, f"Saved {e['repo']} {e['site']}: {e['url']} (Chrome profile {e['profile']})"
+    if first == "remove":
+        if len(words) != 3:
+            raise KitError("nh login remove needs <repo> <site>")
+        e = login.remove(where, *words[1:])
+        return e, f"Removed {e['repo']} {e['site']}"
+    saved, repos = login.load(where), s.get("repos") or {}
+    if len(words) == 2 and first != "install":
+        e = login.find(where, *words)
+        open_in_chrome(e["url"], e["profile"], chrome_only=True)
+        return {"opened": e["url"], "profile": e["profile"], "wait": login.WAIT}, (
+            f"Opened {e['repo']} {e['site']} in Chrome (profile {e['profile']}): {e['url']}\n"
+            f"Wait {login.WAIT} seconds, then open a fresh page of the site in your own tab and check it isn't a "
+            "sign-in page.")
+    if not words or (len(words) == 1 and (first in saved or first in repos)):
+        shown = {first: saved.get(first, {})} if words else saved
+        lines = [f"  {repo} {site}: {e['url']} (Chrome profile {e['profile']})"
+                 for repo in sorted(shown) for site, e in sorted(shown[repo].items())]
+        lines = lines or [f"  none saved{' for ' + first if first else ''}. Save each once: "
+                          + login.save_hint(first or "<repo>")]
+        old = logins if not words else {}
+        if old:
+            lines += ["Older NetSuite logins (nh login <name>; save each per client with nh login save):"] + [
+                f"  {name}: {url}" for name, url in sorted(old.items())]
+        return {"signins": shown, "logins": old}, "\n".join(["Sign-in addresses (nh login <repo> <site>):"] + lines)
+    if first == "install" and len(words) == 2:
+        software = words[1]
+        r = install_local_signin(software, where.parent)
+        open_in_chrome(Path(r["script"]).as_uri(), str((s.get(software) or {}).get("chrome_profile") or ""))
         return r, "\n".join([
             f"Wrote the sign-in userscript: {r['script']}",
             f"Secrets file: {r['secrets']} ("
@@ -639,25 +685,21 @@ def _login(args, s, where: Path):
             "It never updates itself: run this command again after an nh update to regenerate it.",
             "Every value in the secrets file is filled in." if r["filled"] else
             "Fill in the secrets file yourself (an editor, not an agent); until then the userscript does nothing."])
-    if args.software:
-        raise KitError("only install takes a software name: nh login install celigo")
-    if args.account == "install":
+    if len(words) != 1:
+        raise KitError(LOGIN_USAGE)
+    if first == "install":
         open_in_chrome(SIGNIN_SCRIPT, profile)
         return {"opened": SIGNIN_SCRIPT}, (f"Opened the sign-in userscript in Chrome: click Install in Tampermonkey "
                                            f"(or Update). {SIGNIN_SCRIPT}")
-    if not args.account:
-        lines = [f"  {name}: {url}" for name, url in sorted(logins.items())] or [
-            "  none yet: add them to the settings file, e.g.", "  [netsuite.logins]",
-            '  sb1 = "https://<account id>-sb1.app.netsuite.com/"']
-        return {"logins": logins}, "\n".join(["NetSuite login pages (nh login <account>):"] + lines)
-    url = str(logins.get(args.account) or "")
+    url = str(logins.get(first) or "")  # an older [netsuite.logins] name
     if not url:
-        raise KitError(f"no NetSuite login named '{args.account}' under [netsuite.logins] in the settings "
-                       f"(known: {', '.join(sorted(logins)) or 'none'})")
+        raise KitError(f"'{first}' is neither a repo in this laptop's settings nor an older NetSuite login (known: "
+                       f"{', '.join(sorted(logins)) or 'none'}); nothing opened. Save a client's address once: "
+                       + login.save_hint())
     if not netsuite_url(url):
-        raise KitError(f"[netsuite.logins] {args.account} is not an https address on netsuite.com; nothing opened")
+        raise KitError(f"[netsuite.logins] {first} is not an https address on netsuite.com; nothing opened")
     open_in_chrome(url, profile)
-    return {"opened": url}, f"Opened {args.account} in Chrome: {url}"
+    return {"opened": url}, f"Opened {first} in Chrome: {url}"
 
 
 def _inbox(args, s):

@@ -24,7 +24,7 @@ Secrets never live in a repo or in nearly-headless. For each repo:
 2. Restore that `.env` from your password manager into the repo's main folder. One `.env` there serves all its worktrees.
 3. If the repo's AGENTS.md says it uses the NetSuite toolkit, follow the `.env` part of [its setup guide](../toolkits/netsuite/README.md), and check it with `python3 <kit>/toolkits/netsuite/query.py --env sb --check` from the repo's folder.
 
-To sign in to work sites with no agent, follow the new-laptop checklist in the [sign-in guide](signin.md).
+To sign in to work sites with no agent, follow the new-laptop checklist in the [sign-in guide](signin.md). Its last step saves each client's sign-in addresses and Chrome profile, once per site, so agents can open them: `nh login save <repo> <site> "<the exact address the password manager has saved>" --profile "Profile 2"`. **Works when** `nh login <repo>` lists every site the client signs in to.
 
 If you bill with the [invoicing toolkit](../toolkits/invoicing/README.md), restore your billing profile to the path its README gives.
 

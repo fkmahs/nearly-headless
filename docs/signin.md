@@ -6,7 +6,18 @@ Signing in to work sites with no agent: a small script in the browser clicks the
 
 - **Filling in** names, passwords and codes is the laptop's job: its password manager, or a local secrets file.
 - **Clicking** the buttons is the script's job.
-- **Agents stay out of sign-in** entirely.
+- **Agents** only open a site's saved sign-in address with `nh login`; they never fill or click.
+
+The password manager fills only in the owner's own Chrome window, and only at the exact address it has saved: never in an agent's tab, never after a redirect to the login page or a refresh. So each client's sign-in addresses are saved on the laptop, and `nh login` opens them there.
+
+## How agents get signed in
+
+1. Before every sign-in check, the agent selects the client's own browser again (all chats share one selection).
+2. On a sign-in page it runs `nh login <repo> <site>`: the saved address opens in the owner's Chrome, in the client's profile; the laptop fills, the script clicks (about 5 seconds).
+3. It waits 15 seconds, selects the client's browser again, opens a fresh page of the site in its own tab and checks that the address is not a login or two-factor page.
+4. Still signed out: it reads the script's status if it can see it (`data-nh-signin` on the page's `<html>`, the corner note), and asks the owner once, quoting it.
+
+Agents never open deep pages to sign in: those bounce to the login page, where nothing fills.
 
 ## Two paths
 
@@ -32,6 +43,13 @@ Signing in to work sites with no agent: a small script in the browser clicks the
 5. Run `nh login install celigo` and click **Install** (Celigo).
 6. Open `~/.nearly-headless/secrets/celigo.env` in an editor, fill it in yourself and save.
 7. The first time a two-factor page opens, Chrome asks to let the site see the clipboard: click **Allow**.
+8. Save each client's sign-in addresses and Chrome profile, once per site:
+   ```
+   nh login save <repo> netsuite "https://example.app.netsuite.com/app/center/card.nl" --profile "Profile 2"
+   nh login save <repo> netsuite-sb1 "https://example-sb1.app.netsuite.com/app/center/card.nl"
+   nh login save <repo> celigo "https://<the site's sign-in address>"
+   ```
+   `<repo>` is the client's repo name in the settings. Each address is the exact one the password manager has saved (for NetSuite, the account's home page). `--profile` is the client's Chrome profile folder, the last part of **Profile Path** in `chrome://version`, needed only the first time for each client. `nh login <repo>` lists them, `nh login <repo> <site>` opens one, `nh login remove <repo> <site>` forgets one. They live in `~/.nearly-headless/signins.toml`, never in a repo.
 
 ## Add a new site
 
