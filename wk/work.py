@@ -29,7 +29,7 @@ from pathlib import Path
 from . import core, settings
 from .core import KitError
 from .turns import Refused  # exit 1: an expected no
-from .turns import ONLY_TEXT, ci_result, only_instructions, rows as turn_rows
+from .turns import ONLY_TEXT, ci_result, rows as turn_rows, tests_not_needed
 
 NL, TAB = chr(10), chr(9)
 
@@ -1087,14 +1087,14 @@ def _gh_prs(top: Path, wait: float = GH_WAIT) -> dict:
 
 
 def _pr_state(pr: dict, top: Path) -> str:
-    """draft / ready with its CI result, or merged / closed. Whether only markdown changed is read from the commits
+    """draft / ready with its CI result, or merged / closed. Whether it needs no tests is read from the commits
     this laptop has (no fetch)."""
     if pr.get("state") in ("MERGED", "CLOSED"):
         return pr["state"].lower()
     rollup, head = pr.get("statusCheckRollup") or [], pr.get("headRefOid") or ""
     why, proof = ci_result(rollup, False)
     if why and head and ci_result(rollup, True)[1] == ONLY_TEXT:  # git is asked only when its answer matters
-        why, proof = ci_result(rollup, only_instructions(top, f"origin/{pr.get('baseRefName')}", head))
+        why, proof = ci_result(rollup, tests_not_needed(top, f"origin/{pr.get('baseRefName')}", head))
     ci = (ONLY_TEXT if proof == ONLY_TEXT else "CI passed" if not why else "CI running" if "running" in why
           else "CI failed" if "failed" in why else "no CI result")
     return ("draft" if pr.get("isDraft") else "ready") + ", " + ci

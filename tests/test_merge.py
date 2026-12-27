@@ -240,7 +240,28 @@ class Merge(unittest.TestCase):
         self.assertIn("STOP  ci: not green", out)
         self.assertFalse(self.merged())
 
+    def ci_file(self, text):
+        """The repo's workflow on main, taken into the PR's branch."""
+        (self.app / ".github" / "workflows").mkdir(parents=True, exist_ok=True)
+        commit(self.app, ".github/workflows/tests.yml", text, push="main")
+        sh(self.wt, "merge", "-q", "--no-edit", "origin/main")
+
+    def test_a_markdown_pr_with_no_test_run_stops_where_ci_tests_markdown_or_cant_be_read(self):
+        sh(self.wt, "rm", "-q", "code.py")
+        commit(self.wt, "guide.md", "x\n")
+        for text in ("on: pull_request\n", "on: {pull_request: {paths-ignore: ['**.md']}}\n"):
+            self.ci_file(text)
+            sh(self.wt, "push", "-q", "origin", "feat-a")
+            self.pr |= {"headRefOid": sh(self.wt, "rev-parse", "HEAD"), "statusCheckRollup": []}
+            code, out = self.nh("merge", "--pr", "7", "--sha", self.pr["headRefOid"])
+            self.assertEqual(code, 1)
+            self.assertIn(f"STOP  ci: not green on {self.pr['headRefOid'][:12]}: {turns.NO_TESTS}", out)
+        self.assertFalse(self.merged())
+
     def test_no_test_run_merges_only_when_the_pr_changes_nothing_but_markdown(self):
+        self.ci_file('on:\n  pull_request:\n    paths-ignore: ["**.md"]\n')
+        self.head = commit(self.wt, "code.py", "print('newer')\n", push="feat-a")
+        self.pr["headRefOid"] = self.head
         self.pr["statusCheckRollup"] = []
         code, out = self.nh("merge", "--pr", "7", "--sha", self.head)  # code.py
         self.assertEqual(code, 1)

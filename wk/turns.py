@@ -288,8 +288,8 @@ def carried_over(top: Path, approved: str, head: str, ref: str) -> str:
 
 
 NO_TESTS = "no test workflow passed on it"
-ONLY_TEXT = "no tests ran: only instructions (markdown) changed"
-QUEUE_WAIT = 120.0  # seconds nh refresh gives GitHub to queue a test run before it takes "no tests ran" as final
+ONLY_TEXT = "no tests ran: only instructions (markdown) changed, and CI skips those"
+QUEUE_WAIT = 120.0  # seconds nh refresh gives any other check time to start before it takes "no tests ran" as final
 
 
 def only_instructions(top: Path, ref: str, head: str) -> bool:
@@ -304,8 +304,35 @@ def only_instructions(top: Path, ref: str, head: str) -> bool:
     return bool(rows) and all(re.fullmatch(r":(?:100644|000000) (?:100644|000000) [^\t]*\t.+\.md", r) for r in rows)
 
 
+def ci_skips_markdown(top: Path, rev: str) -> bool:
+    """True when the repo's GitHub workflows at `rev` test PRs and every one of them skips a markdown-only PR
+    (guard.skips_markdown). False when one doesn't, there is none, or one can't be read."""
+    from . import guard
+    from .check import NOT_TESTS
+    found = []
+    try:
+        for path in core.git(top, "ls-tree", "--name-only", rev, "--", ".github/workflows/").splitlines():
+            if not path.endswith((".yml", ".yaml")):
+                if path.startswith('"'):  # a name git had to quote
+                    return False
+                continue
+            text = core.git(top, "show", f"{rev}:{path}")
+            name = re.search(r"^name\s*:\s*(.+?)\s*$", text, re.M)
+            if not NOT_TESTS.search(name[1] if name else path):
+                found.append(guard.skips_markdown(text))
+    except (KitError, ValueError):
+        return False
+    return True in found and False not in found
+
+
+def tests_not_needed(top: Path, ref: str, head: str) -> bool:
+    """True when the PR at `head` changes only markdown and the repo's CI skips that, both as the PR has the workflows
+    and as `ref` (its base branch) does: GitHub runs a PR on the two merged. Then no test run is coming."""
+    return only_instructions(top, ref, head) and all(ci_skips_markdown(top, rev) for rev in (head, ref))
+
+
 def ci_result(rollup: list[dict], text_only: bool) -> tuple[str, str]:
-    """(why the PR head's checks don't let it merge, or ""; what CI proved, in words). `text_only` (only_instructions)
+    """(why the PR head's checks don't let it merge, or ""; what CI proved, in words). `text_only` (tests_not_needed)
     accepts that no test workflow ran at all: one that was only skipped, or any check not green, still refuses."""
     from .check import NOT_TESTS
     why = ci_green(rollup)
@@ -440,7 +467,7 @@ def gate_fresh(cwd: Path, s: dict, pr: int, sha: str = "") -> dict:
         return out | ({"approval": f"approved at {head[:12]}"} if sha else {})
     approved = core.git(top, "rev-parse", "--verify", "--quiet", f"{sha}^{{commit}}", check=False)
     why = carried_over(top, approved, head, ref) if approved else f"{sha} is not a commit in {where}"
-    ci, proof = ci_result(data.get("statusCheckRollup") or [], only_instructions(top, ref, head))
+    ci, proof = ci_result(data.get("statusCheckRollup") or [], tests_not_needed(top, ref, head))
     if not why and ci:
         why = f"{ci} on {head[:12]}"
     if why:
@@ -549,12 +576,12 @@ def refresh(cwd: Path, s: dict, pr: int, wait_minutes: float = 30.0, poll: float
     if pushed.returncode:
         core.git(tree, "reset", "--keep", head)
         raise KitError(f"The push of {new[:12]} failed, so the merge was undone: {pushed.stderr.strip()[-300:]}")
-    text_only, queued = only_instructions(tree, ref, new), _now() + QUEUE_WAIT
+    text_only, queued = tests_not_needed(tree, ref, new), _now() + QUEUE_WAIT
     deadline, why, proof, seen = _now() + wait_minutes * 60, "its checks never started", "", None
     while True:  # a verdict counts only when two polls in a row agree, so a workflow not queued yet isn't missed
         view = json.loads(_gh(top, "pr", "view", str(pr), "--json", "headRefOid,statusCheckRollup") or "{}")
         rollup = view.get("statusCheckRollup") or []
-        early = text_only and _now() < queued and ci_green(rollup) == NO_TESTS  # a test run may still be queued
+        early = text_only and _now() < queued and ci_green(rollup) == NO_TESTS  # another check may still start
         if (view.get("headRefOid") or "").lower() == new and (rollup or text_only) and not early:
             why, proof = ci_result(rollup, text_only)
             verdict = (why, json.dumps(rollup, sort_keys=True))

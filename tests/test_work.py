@@ -725,12 +725,12 @@ class Work(unittest.TestCase):
 
     def test_a_prs_state_says_when_no_tests_ran_because_only_instructions_changed(self):
         pr = {"state": "OPEN", "isDraft": False, "statusCheckRollup": [], "headRefOid": "a" * 40, "baseRefName": "main"}
-        with mock.patch.object(work, "only_instructions", return_value=True) as asked:
+        with mock.patch.object(work, "tests_not_needed", return_value=True) as asked:
             self.assertEqual(work._pr_state(pr, self.tmp), f"ready, {work.ONLY_TEXT}")
             asked.assert_called_once_with(self.tmp, "origin/main", "a" * 40)
             failed = [{"__typename": "CheckRun", "status": "COMPLETED", "conclusion": "FAILURE", "workflowName": "tests"}]
             self.assertEqual(work._pr_state(pr | {"statusCheckRollup": failed}, self.tmp), "ready, CI failed")
-        with mock.patch.object(work, "only_instructions", return_value=False):
+        with mock.patch.object(work, "tests_not_needed", return_value=False):
             self.assertEqual(work._pr_state(pr, self.tmp), "ready, no CI result")
 
     def test_recall_at_start_shows_builders_prs_decisions_and_turns_most_important_first(self):

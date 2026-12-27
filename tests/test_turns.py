@@ -16,6 +16,15 @@ os.environ["NH_AUTO_UPDATE"] = "0"  # tests never reach GitHub; the daily check 
 from wk import cli, core, turns  # noqa: E402
 
 
+SKIPS_MD = 'on:\n  pull_request:\n    paths-ignore: [".work/**", "**.md"]\n'  # a workflow that skips markdown-only PRs
+
+
+def workflow(repo: Path, text: str, name: str = "tests.yml") -> None:
+    path = repo / ".github" / "workflows" / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
 def sh(cwd, *args):
     subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True)
 
@@ -564,6 +573,9 @@ class Turns(unittest.TestCase):
         turns._gh = gh
         self.addCleanup(setattr, turns, "_sleep", turns._sleep)
         turns._sleep = lambda secs: setattr(self, "now", self.now + secs)
+        workflow(self.app, SKIPS_MD)
+        commit(self.app, "code.py", "main\n", "main")
+        sh(self.a, "merge", "-q", "origin/main")
         approved = commit(self.a, "guide.md", "do this\n", "feat-a")
         commit(self.app, "code.py", "main moved\n", "main")
         code, out = self.wk(self.app, "refresh", "--pr", "7")
@@ -582,6 +594,46 @@ class Turns(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("a check on it failed", out)
         self.assertEqual(len(posted), 1)
+        # main's CI now tests markdown: no test run is no longer enough, for refresh or for a carried-over yes
+        late.clear()
+        workflow(self.app, "on: pull_request\n")
+        commit(self.app, "code.py", "main once more\n", "main")
+        code, out = self.wk(self.app, "refresh", "--pr", "7")
+        self.assertEqual(code, 1)
+        self.assertIn("CI did not finish", out)
+        self.assertEqual(len(posted), 1)
+        code, out = self.wk(self.app, "gate", "fresh", "--pr", "7", "--sha", approved)
+        self.assertEqual(code, 1)
+        self.assertIn(turns.NO_TESTS, out)
+
+    def test_no_test_run_is_enough_only_where_every_workflow_that_tests_prs_skips_markdown(self):
+        def skips(**files):
+            sh(self.a, "reset", "-q", "--hard", "origin/main")
+            for name, text in files.items():
+                workflow(self.a, text, name + ".yml")
+            sh(self.a, "add", "-A")
+            sh(self.a, "commit", "-q", "--allow-empty", "-m", "ci")
+            return turns.ci_skips_markdown(self.app, core.git(self.a, "rev-parse", "HEAD"))
+        kit = Path(__file__).resolve().parents[1]
+        template = (kit / "templates" / "tests.yml").read_text(encoding="utf-8")
+        self.assertTrue(skips(tests=template))
+        self.assertFalse(skips(tests=(kit / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8")))
+        self.assertTrue(skips(tests='"on":\n  pull_request:\n    paths-ignore:\n    - docs/**  # why\n    - \'**/*.md\'\n'))
+        self.assertTrue(skips(tests=template, deploy="name: deploy\non: push\n",  # not tests, or never on a PR
+                              nightly="on:\n  workflow_dispatch:\n", main="on:\n  push:\n    branches: [main]\n"))
+        self.assertFalse(skips())  # no workflows: nothing says a PR like this needs no tests
+        self.assertFalse(skips(main="on:\n  push:\n    branches: [main]\n"))  # none tests PRs
+        for other in ("on: pull_request\n", "on: [push, pull_request]\n", "on:\n- pull_request\n", "on: push\n",
+                      "on:\n  pull_request:\n", "on:\n  push:\n    branches: ['**']\n",
+                      'on:\n  pull_request:\n    paths-ignore: ["*.md", "docs/**.md"]\n',  # not every .md
+                      'on:\n  pull_request:\n    # paths-ignore: ["**.md"]\n    types: [opened]\n',
+                      SKIPS_MD + "  push:\n",
+                      # can't be read for sure
+                      "", "jobs: {}\n", "on: {pull_request: {paths-ignore: ['**.md']}}\n", SKIPS_MD * 2,
+                      "on:\n  pull_request: *filter\n", "on:\n  pull_request:\n    paths-ignore: *md\n",
+                      'on:\n  pull_request:\n    paths-ignore: [\n      "**.md"]\n', "on:\n\tpull_request:\n"):
+            self.assertFalse(skips(tests=template, other=other), other)
+        self.assertFalse(turns.ci_skips_markdown(self.app, "0" * 40))
 
     def test_no_owner_means_no_approval(self):
         turns._gh = lambda cwd, *args: self.fail("gh must not be asked when nobody can approve")

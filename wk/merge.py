@@ -5,8 +5,8 @@ so a skipped gate or a merge at the wrong commit can't happen:
 
     approve   post "Approved by the owner: merge @ S" on the PR (once; a re-run finds it)
     gate      nh gate fresh at S, in-process; its verdict is printed
-    ci        every check on the head the gate passed completed green (a PR that changes only markdown may have no
-              test run: the line then says no tests ran)
+    ci        every check on the head the gate passed completed green (a PR that changes only markdown, in a repo
+              whose CI skips those, needs no test run: the line then says no tests ran)
     version   with --release vX.Y.Z: the repo's version file says X.Y.Z at S
     merge     gh pr merge N --merge --match-head-commit <head> (never squash or rebase)
     same      the merge commit's second parent is that head, and every file the PR changes is exactly as approved
@@ -212,7 +212,7 @@ def merge(cwd: Path, s: dict, pr: int, sha: str, piece: str = "", release: str =
         if not full.startswith(head):
             run.stop("ci", f"PR #{pr}'s head moved to {full[:12]} after the gate passed {head}: run nh merge again")
         ref = f"origin/{data.get('baseRefName') or settings.base_of(s, top)}"  # fetched by the gate
-        why, proof = turns.ci_result(data.get("statusCheckRollup") or [], turns.only_instructions(top, ref, full))
+        why, proof = turns.ci_result(data.get("statusCheckRollup") or [], turns.tests_not_needed(top, ref, full))
         if why:
             run.stop("ci", f"not green on {full[:12]}: {why}")
         run.ok("ci", f"{'green' if proof == 'CI green' else proof} on {full[:12]}")
