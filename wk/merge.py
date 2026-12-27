@@ -5,7 +5,8 @@ so a skipped gate or a merge at the wrong commit can't happen:
 
     approve   post "Approved by the owner: merge @ S" on the PR (once; a re-run finds it)
     gate      nh gate fresh at S, in-process; its verdict is printed
-    ci        every check on the head the gate passed completed green
+    ci        every check on the head the gate passed completed green (a PR that changes only markdown may have no
+              test run: the line then says no tests ran)
     version   with --release vX.Y.Z: the repo's version file says X.Y.Z at S
     merge     gh pr merge N --merge --match-head-commit <head> (never squash or rebase)
     same      the merge commit's second parent is that head, and every file the PR changes is exactly as approved
@@ -210,12 +211,14 @@ def merge(cwd: Path, s: dict, pr: int, sha: str, piece: str = "", release: str =
         full = (data.get("headRefOid") or "").lower()
         if not full.startswith(head):
             run.stop("ci", f"PR #{pr}'s head moved to {full[:12]} after the gate passed {head}: run nh merge again")
-        why = turns.ci_green(data.get("statusCheckRollup") or [])
+        ref = f"origin/{data.get('baseRefName') or settings.base_of(s, top)}"  # fetched by the gate
+        why, proof = turns.ci_result(data.get("statusCheckRollup") or [], turns.only_instructions(top, ref, full))
         if why:
             run.stop("ci", f"not green on {full[:12]}: {why}")
-        run.ok("ci", f"green on {full[:12]}")
+        run.ok("ci", f"{'green' if proof == 'CI green' else proof} on {full[:12]}")
         if not full.startswith(sha) and not _said(data, _carried(sha, full)):
-            turns._gh(top, "pr", "comment", str(pr), "--body", _carried(sha, full))
+            turns._gh(top, "pr", "comment", str(pr), "--body",
+                      f"{_carried(sha, full)} (clean main merge, {proof})")
 
     if release:
         path, text = version_at(top, sha, settings.info_of(s, top)[1])
@@ -307,7 +310,7 @@ def _me(top: Path) -> str:
 
 
 def _carried(sha: str, head: str) -> str:
-    return f"Approved by {settings.APPROVER} @ {sha}, carried over to {head[:12]} (clean main merge, CI green)"
+    return f"Approved by {settings.APPROVER} @ {sha}, carried over to {head[:12]}"
 
 
 def version_in(path: str, text: str) -> str:

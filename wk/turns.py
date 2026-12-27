@@ -287,6 +287,34 @@ def carried_over(top: Path, approved: str, head: str, ref: str) -> str:
     return ""
 
 
+NO_TESTS = "no test workflow passed on it"
+ONLY_TEXT = "no tests ran: only instructions (markdown) changed"
+QUEUE_WAIT = 120.0  # seconds nh refresh gives GitHub to queue a test run before it takes "no tests ran" as final
+
+
+def only_instructions(top: Path, ref: str, head: str) -> bool:
+    """True when every file the PR at `head` changes against `ref` (its base branch) is markdown, read by git from the
+    whole change: plain .md files only (a link, a submodule or an executable is not), and a rename counts as both its
+    names. False when nothing changed or git can't say."""
+    try:
+        rows = core.git(top, "-c", "core.quotePath=false", "diff", "--raw", "--no-renames",
+                        core.git(top, "merge-base", ref, head), head).splitlines()
+    except KitError:
+        return False
+    return bool(rows) and all(re.fullmatch(r":(?:100644|000000) (?:100644|000000) [^\t]*\t.+\.md", r) for r in rows)
+
+
+def ci_result(rollup: list[dict], text_only: bool) -> tuple[str, str]:
+    """(why the PR head's checks don't let it merge, or ""; what CI proved, in words). `text_only` (only_instructions)
+    accepts that no test workflow ran at all: one that was only skipped, or any check not green, still refuses."""
+    from .check import NOT_TESTS
+    why = ci_green(rollup)
+    names = [r.get("workflowName") or "" for r in rollup or ()]
+    if why == NO_TESTS and text_only and not any(n and not NOT_TESTS.search(n) for n in names):
+        return "", ONLY_TEXT
+    return why, "" if why else "CI green"
+
+
 def ci_green(rollup: list[dict]) -> str:
     """Why the PR head's GitHub checks are not green, or "": a test workflow (check.NOT_TESTS decides, as for wk
     check's failing tests) completed with success, and no check failed, was cancelled, went stale or is still running.
@@ -305,7 +333,7 @@ def ci_green(rollup: list[dict]) -> str:
     if any(v in ("FAILURE", "ERROR", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "CANCELLED", "STALE")
            for v in seen):
         return "a check on it failed, was cancelled or went stale"
-    return "" if tested else "no test workflow passed on it"
+    return "" if tested else NO_TESTS
 
 
 SECTIONS = ("What was wrong", "What changed", "How it was tested", "What it means for you")  # every PR, in this order
@@ -378,8 +406,8 @@ def gate_fresh(cwd: Path, s: dict, pr: int, sha: str = "") -> dict:
     """Exit 0 only when the PR already holds every change its base branch (on GitHub, fetched now) has had to the files
     the PR changes, so what merges is what was tested. A PR that changes other files than the base branch did never
     waits. With `sha` (the commit the owner approved, 7+ characters) the PR's head must be that commit, or one the
-    yes carries over to: only clean merges of the base branch since (carried_over) and CI green on it; otherwise the
-    owner is asked again. Names the repo it judged, from the PR's link."""
+    yes carries over to: only clean merges of the base branch since (carried_over) and CI green on it (ci_result);
+    otherwise the owner is asked again. Names the repo it judged, from the PR's link."""
     top = core.checkout_of(cwd)[0]
     data = json.loads(_gh(top, "pr", "view", str(pr), "--json",
                           "state,headRefOid,headRefName,baseRefName,url,statusCheckRollup,title,body,createdAt,"
@@ -412,13 +440,14 @@ def gate_fresh(cwd: Path, s: dict, pr: int, sha: str = "") -> dict:
         return out | ({"approval": f"approved at {head[:12]}"} if sha else {})
     approved = core.git(top, "rev-parse", "--verify", "--quiet", f"{sha}^{{commit}}", check=False)
     why = carried_over(top, approved, head, ref) if approved else f"{sha} is not a commit in {where}"
-    if not why and (ci := ci_green(data.get("statusCheckRollup") or [])):
+    ci, proof = ci_result(data.get("statusCheckRollup") or [], only_instructions(top, ref, head))
+    if not why and ci:
         why = f"{ci} on {head[:12]}"
     if why:
         raise Refused(f"{where} PR #{pr}'s head is {head[:12]}, not the approved {sha}, and the yes does not carry "
                       f"over: {why}. Ask the owner for a yes on {head[:12]}.")
     return out | {"approval": f"approved at {approved[:12]}, carried over: only clean merges of {base} since, "
-                              "CI green"}
+                              + proof}
 
 
 def _sleep(seconds: float) -> None:
@@ -520,12 +549,14 @@ def refresh(cwd: Path, s: dict, pr: int, wait_minutes: float = 30.0, poll: float
     if pushed.returncode:
         core.git(tree, "reset", "--keep", head)
         raise KitError(f"The push of {new[:12]} failed, so the merge was undone: {pushed.stderr.strip()[-300:]}")
-    deadline, why, seen = _now() + wait_minutes * 60, "its checks never started", None
+    text_only, queued = only_instructions(tree, ref, new), _now() + QUEUE_WAIT
+    deadline, why, proof, seen = _now() + wait_minutes * 60, "its checks never started", "", None
     while True:  # a verdict counts only when two polls in a row agree, so a workflow not queued yet isn't missed
         view = json.loads(_gh(top, "pr", "view", str(pr), "--json", "headRefOid,statusCheckRollup") or "{}")
         rollup = view.get("statusCheckRollup") or []
-        if (view.get("headRefOid") or "").lower() == new and rollup:
-            why = ci_green(rollup)
+        early = text_only and _now() < queued and ci_green(rollup) == NO_TESTS  # a test run may still be queued
+        if (view.get("headRefOid") or "").lower() == new and (rollup or text_only) and not early:
+            why, proof = ci_result(rollup, text_only)
             verdict = (why, json.dumps(rollup, sort_keys=True))
             if why != "its checks are still running" and verdict == seen:
                 break
@@ -540,5 +571,6 @@ def refresh(cwd: Path, s: dict, pr: int, wait_minutes: float = 30.0, poll: float
         raise Refused(f"PR #{pr}: pushed the clean merge {new[:12]}, but {why}. No Ready posted: the builder is needed.")
     _gh(top, "pr", "comment", str(pr), "--body",
         f"Ready @ {new}\n\nnh refresh: a clean merge of {ref}, with no builder and nothing resolved by hand. "
-        f"CI green on {new[:12]}. Local checks were not re-run: CI is the full proof.\n\nGap checks: none")
-    return {"ok": True, "pr": pr, "sha": new, "refreshed": f"clean merge of {ref}, CI green, Ready posted"}
+        + (f"CI green on {new[:12]}. Local checks were not re-run: CI is the full proof." if proof != ONLY_TEXT else
+           f"On {new[:12]}, {ONLY_TEXT}.") + "\n\nGap checks: none")
+    return {"ok": True, "pr": pr, "sha": new, "refreshed": f"clean merge of {ref}, {proof}, Ready posted"}
