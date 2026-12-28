@@ -118,6 +118,8 @@ class Merge(unittest.TestCase):
         self.nh("product", "add", "app", "reports", "--line", "Monthly reports")
         self.nh("piece", "add", "app", "reports", "Faster export")
         self.nh("piece", "set", "app", "reports", "P1", "--pr", "7", "--branch", "feat-a")
+        # A legacy note cannot block a merge or release.
+        self.assertEqual(self.nh("piece", "note", "app", "reports", "P1", "--add", "Started")[0], 0)
         sh(self.wt, "merge", "-q", "origin/main")  # the list's own commits on main: taken, as a builder would
         self.head = sh(self.wt, "rev-parse", "HEAD")
         sh(self.wt, "push", "-q", "origin", "feat-a")

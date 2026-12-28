@@ -61,6 +61,12 @@ class Fixture(unittest.TestCase):
                              env=os.environ | {"PYTHONPATH": str(KIT)})
         self.assertEqual(run.returncode, 0, run.stderr)
 
+    def handoff(self):
+        path = self.tmp / "note.md"
+        path.write_text("**Goal:** report\n**Done when:** visible\n**Now:** waiting\n**Decided:** none\n"
+                        "**Where:** reports\n**Don't:** none\n**Next:** start\n", encoding="utf-8")
+        return str(path)
+
     def client(self, name, toml):
         folder = self.tmp / name / "billing"  # in the client's own repo
         folder.mkdir()
@@ -470,7 +476,8 @@ class Preview(Acme):
     def test_the_preview_shows_billed_carried_forward_and_not_billing_tables(self):
         steps = [("add", "Aged debt report"), ("set", "P2", "--state", "merged", "--pr", "4"),
                  ("set", "P2", "--bill", "later", "--reason", "Not handed over yet"),
-                 ("add", "Cash forecast"), ("set", "P3", "--state", "building", "--pr", "5"),
+                 ("add", "Cash forecast"), ("note", "P3", "--file", self.handoff()),
+                 ("set", "P3", "--state", "building", "--pr", "5"),
                  ("add", "Budget pack"), ("add", "Old export fix"), ("set", "P5", "--state", "done"),
                  ("set", "P5", "--bill", "no", "--reason", "Covered by the fixed fee")]
         for step in steps:
@@ -517,6 +524,7 @@ class CoverageOfDone(Coverage):
     FINISH = "done"
 
     def test_still_open_work_is_never_asked_for(self):
+        self.wk("piece", "note", "acme", "reports", "P2", "--file", self.handoff())
         self.wk("piece", "set", "acme", "reports", "P2", "--state", "ready")
         self.assertEqual(invoice.preview(self.c, self.today)["coverage"]["not_covered"], [])
 
@@ -537,6 +545,7 @@ class CoverageOfDone(Coverage):
                 "--again")
         invoice.make(self.c, "2026-10-23", "2026-10-23", pdf=False)  # billed in full
         self.assertEqual(invoice.preview(self.c, self.today)["coverage"]["not_covered"], [])
+        self.wk("piece", "note", "acme", "reports", "P2", "--file", self.handoff())
         self.wk("piece", "set", "acme", "reports", "P2", "--state", "ready")  # reopened for more work
         self.wk("piece", "set", "acme", "reports", "P2", "--state", "done")  # and done again today
         self.assertIn("finished after it was last billed", self.refused(self.today))
