@@ -296,20 +296,15 @@ def _dirty(folder: Path, now: float, registered: set[Path]) -> str:
                        "--untracked-files=all", "--no-renames"])
     if result.returncode or result.stderr.strip():
         raise KitError(" ".join(result.stderr.split()) or "git status failed")
-    paths = [folder / entry[3:] for entry in result.stdout.split("\0") if entry and folder / entry[3:] not in registered]
+    paths = []
+    for entry in result.stdout.split("\0"):
+        if not entry or entry[:2] in (" D", "D ") or folder / entry[3:] in registered:
+            continue
+        # AD and MD still have content in the index even though the working copy is gone.
+        paths.append(core.git_path(folder, "index") if entry[1] == "D" else folder / entry[3:])
     if not paths:
         return ""
-    # A deletion has no file timestamp. Use the nearest surviving directory's change.
-    newest = 0
-    for path in paths:
-        while True:
-            try:
-                newest = max(newest, path.lstat().st_mtime)
-                break
-            except (FileNotFoundError, NotADirectoryError):
-                if path == folder:
-                    raise
-                path = path.parent
+    newest = max(path.lstat().st_mtime for path in paths)
     if now - newest > DAY:
         return f"{len(paths)} uncommitted file{'s' if len(paths) != 1 else ''}, newest changed {_age(now - newest)}"
     return ""

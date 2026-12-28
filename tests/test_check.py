@@ -137,6 +137,18 @@ class Check(unittest.TestCase):
             self.assertIn("1 uncommitted file", hits[0]["what"])
             self.assertNotIn("unpushed", hits[0]["what"])
 
+    def test_only_deletions_are_not_unsaved_files(self):
+        folder = self.tmp / "compare"
+        sh(self.app, "worktree", "add", "--detach", str(folder))
+        (folder / "code.js").unlink()
+        sh(folder, "rm", ".work/products.toml")
+        with patch("wk.check.time.time", return_value=time.time() + 90000):
+            self.assertFalse([p for p in self.found() if p["kind"] == "unsaved"])
+            (folder / "draft").touch()
+            hits = [p for p in self.found() if p["kind"] == "unsaved"]
+            self.assertEqual([p["item"] for p in hits], [str(folder)])
+            self.assertIn("1 uncommitted file,", hits[0]["what"])
+
     def test_replaced_directory(self):
         folder = self.app / "old"
         folder.mkdir()
