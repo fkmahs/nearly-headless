@@ -550,6 +550,7 @@ def _pieces(name: str, product: str, r: work.Repo, facts: dict, today: date) -> 
         found.append(_problem(kind, name, product, item, what, fix, names.get(item, ""))
                      | ({"auto": auto} if auto else {}))
 
+    old_notes = []
     for x in rows:
         pid, st, numbers = x["id"], x["state"], _numbers(x["pr"])
         if st == "dropped":
@@ -639,6 +640,8 @@ def _pieces(name: str, product: str, r: work.Repo, facts: dict, today: date) -> 
             add("stale", pid, f"has been a to-do with no change or note line for {(today - touched).days} days",
                 f"ask the owner: start it, park it (nh piece note {name} {product} {pid} --add \"Parked: <why>\") or "
                 f"drop it ({set_} {pid} --state dropped)")
+        if st == "todo" and note_shape(text):
+            old_notes.append(pid)
         if st in ("building", "ready"):
             if problems := note_shape(text, active=True):
                 add("note", pid, "note: " + ", ".join(problems),
@@ -652,6 +655,11 @@ def _pieces(name: str, product: str, r: work.Repo, facts: dict, today: date) -> 
         if len(text.encode("utf-8")) > NOTE_BYTES:
             add("note", pid, f"note is {len(text.encode('utf-8')) // 1024} KB (over {NOTE_BYTES // 1024})",
                 f"rewrite it in the seven note sections: nh piece note {name} {product} {pid} --file <note>")
+    if old_notes:
+        count = len(old_notes)
+        ids = ", ".join(old_notes[:3]) + (f" +{count - 3} more" if count > 3 else "")
+        add("reminder", "", f"{count} old to-do note{'s' if count != 1 else ''} ({ids})",
+            "rewrite each at pickup")
     # questions
     by_id = {x["id"].upper(): x for x in rows}
     for q in work._read_questions(d / "questions.md"):
@@ -872,12 +880,12 @@ def at_start(s: dict, name: str, product: str, today: date | None = None) -> lis
     hours, and, for the list that owns the repo's shared findings, its billing file and instruction files' word
     budgets. Nothing here asks GitHub, fetches, greps the history or reads chat records (PR and branch links, CI,
     leftover branches, secrets, memory stay with nh check), so the start stays fast and never waits on or fails for
-    the network. Reminders are left out: the block shows the questions already."""
+    the network. Question reminders are left out: the block shows the questions already."""
     r = work.Repo(s, name)
     products = r.products()
-    facts = {"prs": None, "remote": None, "local": set(), "top": r.top, "gh": None, "base": r.base, "refs": {}}
+    facts = {"prs": None, "remote": None, "local": set(), "worktrees": set(), "top": r.top, "gh": None, "base": r.base, "refs": {}}
     found, rows, _ = _pieces(name, product, r, facts, today or date.today())
-    found = [p for p in found if p["kind"] != "reminder"]
+    found = [p for p in found if p["kind"] != "reminder" or not p["item"]]
     cfg = _billing(r.top)
     calls = str((cfg or {}).get("calls_product") or "")
     found += _hours(name, r, {product: rows}, calls, product)

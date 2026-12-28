@@ -970,7 +970,8 @@ def _recall_list(s: dict, r: Repo, product: str, fields: dict, owner: str, prs: 
         queue = queue_lines(queue_status(s, r, product, wait=deadline - time.monotonic()))
     except Exception as exc:  # noqa: BLE001 - the start block must never fail
         queue = [f"Queue: couldn't be read ({_short(str(exc), 120)}): nh piece next {r.name} {product}"]
-    return {"fixes": _to_fix(s, r, product), "queue": queue, "about": _short(fields.get("about", ""), ABOUT_MAX), "title": f"{r.name} / {product}" + (f" ({fields['title']})" if fields.get("title") else ""),
+    fixes, reminders = _to_fix(s, r, product)
+    return {"fixes": fixes, "reminders": reminders, "queue": queue, "about": _short(fields.get("about", ""), ABOUT_MAX), "title": f"{r.name} / {product}" + (f" ({fields['title']})" if fields.get("title") else ""),
             "repo": r.name, "product": product, "questions": _read_questions(d / "questions.md"), "pieces": pieces,
             "gh": "PR status unavailable (GitHub didn't answer)" if prs.get(r.name, {}) is None else "",
             "turns": "Turns held by this list's builders: " + "; ".join(
@@ -980,16 +981,18 @@ def _recall_list(s: dict, r: Repo, product: str, fields: dict, owner: str, prs: 
             "browsers": browser_line(_read_tsv(d / BROWSERS, BROWSER_COLUMNS))}
 
 
-def _to_fix(s: dict, r: Repo, product: str) -> list[dict]:
+def _to_fix(s: dict, r: Repo, product: str) -> tuple[list[dict], list[str]]:
     """The list's nh check findings that need no network (check.at_start: its own files only, so the start stays
     fast), one line each; those only the owner's yes settles are marked. Never fails: an unreadable list shows none."""
     from . import check  # check reads work's records, so it is imported when used
     try:
         found = check.at_start(s, r.name, product)
     except Exception:  # noqa: BLE001 - the start block must never fail
-        return []
-    return [{"line": f"- {p['item'] or p['kind']}" + (" (needs the owner's yes)" if check.needs_owner(p) else "")
-             + f": {_short(p['what'] + '. Fix: ' + p['fix'], 220)}"} for p in found]
+        return [], []
+    reminders = [f"{p['what']}. {p['fix'].capitalize()}." for p in found if p["kind"] == "reminder"]
+    fixes = [{"line": f"- {p['item'] or p['kind']}" + (" (needs the owner's yes)" if check.needs_owner(p) else "")
+             + f": {_short(p['what'] + '. Fix: ' + p['fix'], 220)}"} for p in found if p["kind"] != "reminder"]
+    return fixes, reminders
 
 
 ROLE = ("Your role: you are this list's supervisor. Builders do code changes; small agents do long data work, "
@@ -1013,7 +1016,8 @@ def _importance(lists: list[dict]) -> list[int]:
             + [id(p) for x in lists for p in x["pieces"] if p["todo"]])
 
 
-def _render(why: str, lists: list[dict], todo_notes: bool = True, keep: int | None = None, long: bool = True) -> str:
+def _render(why: str, lists: list[dict], todo_notes: bool = True, keep: int | None = None, long: bool = True,
+            reminders: bool = True) -> str:
     """Most important first: the list's about and role, questions, pieces being built or ready, to-fix lines, to-do
     pieces, standing orders. keep: how many open pieces and to-fix lines to show in all, by importance across
     the lists; the rest are counted on one line per list. long=False points to the questions and standing orders
@@ -1043,6 +1047,8 @@ def _render(why: str, lists: list[dict], todo_notes: bool = True, keep: int | No
                     [f["line"] for f in fixes] if fixes else []
                 gone = len(x["fixes"]) - len(fixes)
                 out += [f"{gone} more to fix: nh check {x['repo']} {x['product']}"] if gone else []
+        if reminders:
+            out += x.get("reminders", [])
         hidden = len(ordered) - len(shown)
         out += [f"{hidden} more open pieces: nh piece list {x['repo']} {x['product']}"] if hidden else []
         out += [y for y in (x["gh"], x["turns"]) if y]
@@ -1054,21 +1060,25 @@ def _render(why: str, lists: list[dict], todo_notes: bool = True, keep: int | No
 
 
 def _capped(why: str, lists: list[dict], *, codex: bool = False) -> str:
-    """The whole block when it fits RECALL_CAP; else to-do pieces lose their note lines, then the least important
-    pieces and to-fix lines (_importance) are counted instead of shown; questions and standing orders too long even
-    then are pointed to, so each list's about and role are never cut."""
+    """Drop to-do note lines, reminders, to-dos and fixes before shortening orders and questions.
+    Only the short form may hide pieces being built or ready."""
     # Codex spills text above 2,500 estimated tokens (four UTF-8 bytes each).
     def fits(text):
         return len(text) <= RECALL_CAP and (not codex or len(text.encode()) <= 10_000)
 
+    active = sum(not p["todo"] for x in lists for p in x["pieces"])
+    total = sum(len(x["pieces"]) + len(x["fixes"]) for x in lists)
     for long in (True, False):
-        text = _render(why, lists, long=long)
-        for keep in range(sum(len(x["pieces"]) + len(x["fixes"]) for x in lists), -1, -1):
+        for notes in (True, False):
+            text = _render(why, lists, notes, long=long)
             if fits(text):
                 return text
-            text = _render(why, lists, False, keep, long)
-        if fits(text):
-            return text
+        for keep in range(total, (active if long else 0) - 1, -1):
+            text = _render(why, lists, False, keep, long, reminders=False)
+            if fits(text):
+                # Use spare room for reminders only when they displace nothing else.
+                extra = _render(why, lists, False, keep, long)
+                return extra if fits(extra) else text
     # Only with many lists. Standing orders have already been replaced by pointers.
     text = text[:RECALL_CAP - 1]
     if codex:

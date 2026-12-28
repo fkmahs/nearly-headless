@@ -107,7 +107,7 @@ class Check(unittest.TestCase):
     def test_only_start_and_rewrite_require_a_handoff(self):
         path = self.app / ".work/reports/notes/P1.md"
         path.write_text("Old brief", encoding="utf-8")
-        self.assertEqual(self.found(), [])
+        self.assertEqual(self.kinds(self.found()), [("", "reminder")])
         for action, args in [("set", ["--state", "building"]), ("note", ["--file", str(path)])]:
             code, out = self.wk("piece", action, "acme", "reports", "P1", *args)
             self.assertEqual(code, 2)
@@ -400,7 +400,7 @@ class Check(unittest.TestCase):
                          "- 2026-10-03: bold\n- 2026-10-04: dash\n- 2026-10-05: fine\n  - 2026-10-06 nested, left alone\n"
                          "- 2026-10-07 – 2026-10-09 freeze\n")
         self.assertEqual(int(sh(self.app, "rev-list", "--count", "HEAD")), int(before) + 1)
-        self.assertEqual(self.found(), [])
+        self.assertEqual(self.kinds(self.found()), [("", "reminder")])
         self.assertIn("nothing to change", self.wk("check", "acme", "reports", "--fix-dates")[1])
         self.assertEqual(self.wk("check", "acme", "--fix-dates")[0], 2)  # one list at a time
 
@@ -463,6 +463,36 @@ class Check(unittest.TestCase):
         self.assertEqual(self.wk("question", "set", "acme", "reports", "Q2", "--piece", "P1")[0], 0)  # and back
         code, out = self.wk("question", "answer", "acme", "reports", "Q2", "yes")
         self.assertIn("Owner answered Q2", sh(self.origin, "show", "main:.work/reports/notes/P1.md"))
+
+    def test_old_todo_notes_are_one_reminder_per_list(self):
+        d = self.app / ".work" / "reports"
+        note = d / "notes" / "P1.md"
+        self.assertNotIn("old to-do", self.wk("check", "acme", "reports")[1])
+        note.write_text("Old brief", encoding="utf-8")
+        code, out = self.wk("check", "acme", "reports")
+        self.assertEqual(code, 0, out)
+        self.assertIn("1 old to-do note (P1)", out)
+        self.assertIn("rewrite each at pickup", out)
+        self.assertIn("1 old to-do note (P1)", self.wk("recall", "acme", "reports")[1])
+        for state in ("building", "ready"):
+            self.rows(state=state)
+            out = self.wk("check", "acme", "reports")[1]
+            self.assertIn("not in the note shape", out)
+            self.assertNotIn("old to-do", out)
+
+        path = d / "pieces.tsv"
+        row = work._read_tsv(path, work.PIECE_COLUMNS)[0]
+        rows = [dict(row, id=f"P{i}", state="todo") for i in range(1, 10)]
+        work._write_tsv(path, work.PIECE_COLUMNS, rows)
+        for piece in rows[1:-1]:
+            (note.parent / (piece["id"] + ".md")).write_text("Old brief", encoding="utf-8")
+        out = self.wk("check", "acme", "reports")[1]
+        self.assertEqual(out.count("old to-do"), 1)
+        self.assertIn("8 old to-do notes (P1, P2, P3 +5 more)", out)
+        self.assertIn("P9: has no note", out)
+        rows[-1].update(state="merged", branch="old-export", pr="7")
+        work._write_tsv(path, work.PIECE_COLUMNS, rows)
+        self.assertIn("8 old to-do notes", self.wk("recall", "acme", "reports")[1])
 
     def test_a_long_wait_is_a_reminder_not_a_problem(self):
         self.wk("question", "add", "acme", "reports", "Ship the faster export?", "--piece", "P1")
