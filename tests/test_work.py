@@ -533,14 +533,14 @@ class Work(unittest.TestCase):
         self.assertIn("NOT ON GITHUB", out)
         self.assertIn("Offline piece", sh(self.app, "log", "-1", "--format=%s"))  # still recorded locally
 
-    def recall(self, hook: dict | str, settings=None, host: str = "") -> tuple[int, str]:
+    def recall(self, hook: dict | str, settings=None, host: str = "", *, codex=False) -> tuple[int, str]:
         """nh recall as Claude's compaction hook runs it: the session as JSON on stdin."""
         out, real = io.StringIO(), (sys.stdin, os.environ.get("CLAUDE_CODE_HOST_SESSION_ID"))
         sys.stdin = io.StringIO(hook if isinstance(hook, str) else json.dumps(hook))
         os.environ["CLAUDE_CODE_HOST_SESSION_ID"] = host
         try:
             with redirect_stdout(out), redirect_stderr(out):
-                code = cli.main(["--settings", str(settings or self.settings), "recall"])
+                code = cli.main(["--settings", str(settings or self.settings), "recall", *(["--codex"] if codex else [])])
         finally:
             sys.stdin = real[0]
             if real[1] is None:
@@ -574,6 +574,69 @@ class Work(unittest.TestCase):
         for other in ("thread:12345678:child", "thread:1234567"):
             with mock.patch.dict(os.environ, T3CODE_THREAD_ID=other):
                 self.assertEqual(self.recall(hook), (0, ""))
+
+    def test_codex_cannot_save_chat_link(self):
+        args = ["--settings", str(self.settings), "recall", "acme", "reports"]
+        expected = io.StringIO()
+        with mock.patch.dict(os.environ, CODEX_THREAD_ID=""), redirect_stdout(expected):
+            self.assertEqual(cli.main(args), 0)
+        session = "019af110-0db3-7000-8000-000000000004"
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, CODEX_THREAD_ID=session, T3CODE_THREAD_ID="thread:12345678"), \
+                mock.patch.object(core, "atomic_text", side_effect=PermissionError):
+            with redirect_stdout(out), redirect_stderr(err):
+                self.assertEqual(cli.main(args), 0)
+            self.assertEqual(out.getvalue(), expected.getvalue())
+            self.assertEqual(len(err.getvalue().splitlines()), 1)
+            self.assertIn("won't get its list back automatically", err.getvalue())
+            self.assertIn("nh recall <repo> <list>", err.getvalue())
+            self.assertNotIn("automatically", self.wk("piece", "list", "acme", "reports")[1])
+            self.assertEqual(self.recall({"session_id": session, "source": "compact",
+                                          "hook_event_name": "SessionStart"}, codex=True), (0, ""))
+
+    def test_codex_session_start_only_restores_the_recorded_supervisor(self):
+        self.wk("product", "set", "acme", "reports", "--supervisor", "t3-thread://v2/env/thread%3A12345678")
+        self.wk("piece", "add", "acme", "reports", "Report summary")
+        hook = {"hook_event_name": "SessionStart", "session_id": "019af110-0db3-7000-8000-000000000001",
+                "cwd": str(self.app), "transcript_path": None, "permission_mode": "default", "model": "gpt-5",
+                "source": "compact"}
+
+        def run(**extra):
+            return self.recall(hook | extra, codex=True)
+
+        other = "019af110-0db3-7000-8000-000000000002"
+        with mock.patch.dict(os.environ):
+            os.environ.pop("T3CODE_THREAD_ID", None)
+            for session, thread in ((hook["session_id"], "thread:12345678"), (other, "thread:12345678:child")):
+                with mock.patch.dict(os.environ, CODEX_THREAD_ID=session, T3CODE_THREAD_ID=thread):
+                    self.assertEqual(run(session_id=session), (0, ""))  # ignore any server-wide ID
+                    self.assertEqual(self.wk("piece", "list", "acme", "reports")[0], 0)
+                    with mock.patch.object(core, "atomic_text") as write:
+                        self.assertEqual(self.wk("order", "list", "acme", "reports")[0], 0)
+                        write.assert_not_called()
+            for source in ("startup", "resume", "compact"):
+                self.assertEqual(run(session_id=other, source=source), (0, ""))
+                code, out = run(source=source)
+                self.assertEqual(code, 0)
+                result = json.loads(out)["hookSpecificOutput"]
+                self.assertEqual(result["hookEventName"], "SessionStart")
+                self.assertIn("Report summary", result["additionalContext"])
+                self.assertIn(work.WHY[source], result["additionalContext"])
+            self.assertIn("Report summary", run(turn_trigger="agent")[1])
+            for extra in ({"source": "fork"}, {"source": "clear"}, {"agent_id": "child"},
+                          {"hook_event_name": "SubagentStart"}, {"turn_trigger": "agent", "parent_turn_id": "parent"}):
+                self.assertEqual(run(**extra), (0, ""))
+            with mock.patch.object(work, "_read_orders", return_value=["\U0001f7e2" * 2600]):
+                text = json.loads(run()[1])["hookSpecificOutput"]["additionalContext"]
+                self.assertLessEqual(len(text.encode()), 10_000)
+                self.assertNotIn("\U0001f7e2", text)
+                self.assertIn("nh order list acme reports", text)
+            # A new supervisor takes over without first reading the list.
+            new = "019af110-0db3-7000-8000-000000000003"
+            with mock.patch.dict(os.environ, CODEX_THREAD_ID=new, T3CODE_THREAD_ID="thread:new"):
+                self.wk("product", "set", "acme", "reports", "--supervisor", "t3-thread://v2/env/thread%3Anew")
+            self.assertIn("Report summary", run(session_id=new)[1])
+            self.assertEqual(run(), (0, ""))
 
     def test_a_supervisor_gets_its_list_back_after_compaction(self):
         link = "claude://claude.ai/epitaxy/local_aaaa1111-2222"

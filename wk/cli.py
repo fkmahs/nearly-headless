@@ -259,6 +259,7 @@ def parser() -> argparse.ArgumentParser:
                                    "Without arguments, read session JSON from stdin and always exit 0.")
     s.add_argument("repo", nargs="?")
     s.add_argument("product", metavar="list", nargs="?")
+    s.add_argument("--codex", action="store_true", help="Read a Codex SessionStart event for a T3 supervisor")
 
     s = sub.add_parser("reply-check", help="Sends a supervisor back to add a missing part of its reply (run by a Claude hook)",
                    description="Claude Code runs it when a chat is about to stop, passing the turn as JSON on stdin. "
@@ -726,8 +727,27 @@ def _hours(args, s, cwd):
     return result, "\n".join(lines + [f"Total: {sum(x['total'] for x in result):g}h"])
 
 
+def _codex_link(where: Path, session: str) -> Path:
+    from uuid import UUID
+    return where.parent / "codex-chats" / str(UUID(session))
+
+
+def _remember_chat(where: Path, *, warn: bool) -> None:
+    """Only the shell gets T3's per-chat environment. Keep sessions separate even on a shared app server."""
+    session, thread = os.getenv("CODEX_THREAD_ID"), os.getenv("T3CODE_THREAD_ID")
+    if session and thread:
+        try:
+            link = _codex_link(where, session)
+            if not link.is_file() or link.read_text(encoding="utf-8") != thread:
+                core.atomic_text(link, thread)
+        except (ValueError, OSError):
+            if warn:
+                print("nh: Couldn't save the chat link. This chat won't get its list back automatically. "
+                      "Run nh recall <repo> <list> after a compaction.", file=sys.stderr)
+
+
 def _recall(args, cwd) -> int:
-    """Run by a Claude Code hook at session start, so it must never fail it: no daily update, and any error prints
+    """Run by a chat hook at session start, so it must never fail it: no daily update, and any error prints
     nothing and still exits 0. A subagent (a builder) gets nothing: its brief is its memory."""
     try:
         from . import settings, work
@@ -737,10 +757,23 @@ def _recall(args, cwd) -> int:
         if not isinstance(hook, dict) or hook.get("agent_id"):
             return 0
         ids = [str(hook.get("session_id") or ""), os.environ.get("CLAUDE_CODE_HOST_SESSION_ID", "")]
+        where = settings.path(args.settings)
+        thread = os.environ.get("T3CODE_THREAD_ID", "")
+        source = str(hook.get("source") or "")
+        if args.codex:
+            # Codex routes helpers to SubagentStart. SessionStart has no turn metadata in 0.180.
+            thread = _codex_link(where, ids[0]).read_text(encoding="utf-8")
+            if (not thread or hook.get("hook_event_name") != "SessionStart"
+                    or source not in ("startup", "resume", "compact") or hook.get("parent_turn_id")
+                    or hook.get("turn_trigger") not in (None, "user", "agent")):
+                return 0
+            ids = []  # only a recorded T3 link, never a Claude session or a nearby repo
         here = Path(hook["cwd"]).resolve() if hook.get("cwd") else cwd
-        text = work.recall(settings.load(settings.path(args.settings)), ids, here, str(hook.get("source") or ""),
-                           os.environ.get("T3CODE_THREAD_ID", ""))
-        if text:
+        text = work.recall(settings.load(where), ids, here, source, thread,
+                           codex=args.codex)
+        if text and args.codex:
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}))
+        elif text:
             print(text)
     except Exception:  # noqa: BLE001 - a broken settings file or repo must never break a chat's start
         pass
@@ -907,6 +940,8 @@ def main(argv: list[str] | None = None) -> int:
         where = settings.path(args.settings)
         s = settings.load(where)
         c = args.cmd
+        if c == "recall" or getattr(args, "product", None) or (c == "product" and args.name):
+            _remember_chat(where, warn=c == "recall" or (c == "product" and args.action == "set"))
         if c == "recall":
             from . import work
             print(work.recall_named(s, args.repo, args.product))
