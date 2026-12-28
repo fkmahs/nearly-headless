@@ -4,6 +4,7 @@ origin); git is real. No real repo or remote is touched."""
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -324,62 +325,181 @@ class Merge(unittest.TestCase):
 
 
 class Guard(unittest.TestCase):
-    """The PreToolUse hook: a raw gh pr merge is refused only in a supervisor chat."""
+    """The PreToolUse hook: a merge outside nh merge is refused in any chat, on the repos nh manages."""
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         self.settings = self.tmp / "settings.toml"
-        self.settings.write_text("", encoding="utf-8")
-        self.sup, self.other = self.tmp / "sup.jsonl", self.tmp / "other.jsonl"
-        skill = {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Skill",
-                                                               "input": {"skill": "supervisor"}}]}}
-        self.sup.write_text(json.dumps(skill) + "\n", encoding="utf-8")
-        self.other.write_text(json.dumps({"type": "user", "message": {"content": "hi"}}) + "\n", encoding="utf-8")
+        remotes = {"app": "https://github.com/Acme/app.git", "kit": "git@github.com:acme/kit.git",
+                   "clone": "https://github.com/acme/app", "other": "https://github.com/else/lib.git", "none": ""}
+        for name, url in remotes.items():
+            sh(self.tmp, "init", "-q", name)
+            if url:
+                sh(self.tmp / name, "remote", "add", "origin", url)
+        self.app, self.other = self.tmp / "app", self.tmp / "other"
+        at = lambda n: core.posix(self.tmp / n)  # noqa: E731
+        self.settings.write_text(f'kit = "{at("kit")}"\n[repos.app]\npath = "{at("app")}"\n', encoding="utf-8")
 
-    def run_hook(self, command, transcript, **more):
-        hook = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": command},
-                "transcript_path": str(transcript), "session_id": "s1"} | more
+    def feed(self, text):
         out = io.StringIO()
-        with mock.patch.object(sys, "stdin", io.StringIO(json.dumps(hook))), redirect_stdout(out):
+        with mock.patch.object(sys, "stdin", io.StringIO(text)), redirect_stdout(out), \
+                mock.patch.dict(os.environ, {"GH_REPO": ""}):
             code = cli.main(["--settings", str(self.settings), "merge-guard"])
         self.assertEqual(code, 0)
         return out.getvalue()
 
-    def test_a_supervisors_raw_merge_is_refused(self):
-        said = json.loads(self.run_hook("cd x && gh pr merge 7 --merge", self.sup))
-        decision = said["hookSpecificOutput"]
-        self.assertEqual(decision["permissionDecision"], "deny")
+    def run_hook(self, command, cwd=None, **more):
+        return self.feed(json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash", "session_id": "s1",
+                                     "tool_input": {"command": command}, "cwd": str(cwd or self.app)} | more))
+
+    def tool(self, cwd=None, name="mcp__t3-code__pull_request_merge", **given):
+        return self.run_hook("", cwd, tool_name=name, tool_input={"expectedHeadSha": "abc1234"} | given)
+
+    def log(self):
+        return (self.tmp / "merge-guard.log").read_text(encoding="utf-8")
+
+    def test_a_raw_merge_is_refused_in_any_chat_and_in_a_subagent(self):
+        decision = json.loads(self.run_hook("cd . && gh pr merge 7 --merge"))["hookSpecificOutput"]
+        self.assertEqual((decision["hookEventName"], decision["permissionDecision"]), ("PreToolUse", "deny"))
         self.assertIn("nh merge --pr N --sha S", decision["permissionDecisionReason"])
-        self.assertIn("deny\tcd x && gh pr merge 7 --merge", (self.tmp / "merge-guard.log").read_text(encoding="utf-8"))
+        self.assertNotIn("couldn't tell", decision["permissionDecisionReason"])
+        self.assertIn("deny\tcd . && gh pr merge 7 --merge", self.log())
+        self.assertIn('"deny"', self.run_hook("gh pr merge 7", agent_id="a1"))
+        for folder in ("kit", "clone"):  # the kit itself, and a second clone of a managed repo
+            self.assertIn('"deny"', self.run_hook("gh pr merge 7", self.tmp / folder), folder)
+
+    def test_an_apps_own_merge_tool_is_refused_with_no_escape_offered(self):
+        for said in (self.tool(repository="acme/app", number=7), self.tool(number=7),
+                     self.tool(self.other, repository="https://github.com/acme/app"),
+                     self.tool(self.other, name="mcp__t3_code__pull_request_merge", repository="ACME/app"),  # Codex's spelling
+                     self.tool(self.other, name="mcp__github__merge_pull_request", owner="acme", repo="app")):
+            reason = json.loads(said)["hookSpecificOutput"]["permissionDecisionReason"]
+            self.assertIn("nh merge --pr N --sha S", reason)
+            self.assertNotIn(merge.ESCAPE, reason)
+        self.assertIn("deny\tmcp__t3-code__pull_request_merge", self.log())
+        self.assertEqual(self.tool(repository="else/lib"), "")
+        self.assertEqual(self.tool(self.other, number=7), "")
+        self.assertEqual(self.tool(name="mcp__t3-code__pull_request_read", number=7), "")
 
     def test_a_raw_merge_with_gh_flags_or_in_powershell_is_refused_but_its_words_in_text_are_not(self):
         for command in ("gh -R acme/app pr merge 14 --merge", "gh --repo acme/app pr merge 14",
-                        "cd app; if ($?) { gh pr merge 14 }", "FOO=1 gh pr merge 14"):
-            self.assertIn('"deny"', self.run_hook(command, self.sup), command)
-        self.assertIn('"deny"', self.run_hook("gh pr merge 14", self.sup, tool_name="PowerShell"))
+                        "cd .; if ($?) { gh pr merge 14 }", "FOO=1 gh pr merge 14"):
+            self.assertIn('"deny"', self.run_hook(command), command)
+        self.assertIn('"deny"', self.run_hook("gh pr merge 14", tool_name="PowerShell"))
         encoded = __import__("base64").b64encode("gh pr merge 5".encode("utf-16-le")).decode()
         for command in ("& gh pr merge 5", r"& 'C:\Program Files\GitHub CLI\gh.exe' pr merge 5",
-                        "bash -c 'gh pr merge 5'", 'pwsh -Command "gh pr merge 5"', "bash -lc 'cd x && gh pr merge 5'",
+                        "bash -c 'gh pr merge 5'", 'pwsh -Command "gh pr merge 5"', "bash -lc 'cd . && gh pr merge 5'",
                         "pwsh -NoProfile -EncodedCommand " + encoded, "cmd /c gh pr merge 5",
                         "$(gh pr merge 5)", "(gh pr merge 5)", "{ gh pr merge 5; }", "if (1) { gh pr merge 5 }",
                         "env gh pr merge 5", "xargs gh pr merge", "time gh pr merge 5", "sudo -E gh pr merge 5"):
-            self.assertIn('"deny"', self.run_hook(command, self.sup), command)
+            self.assertIn('"deny"', self.run_hook(command), command)
         for command in ('grep -n "gh pr merge" skills/supervisor/merge.md', 'git commit -m "use gh pr merge less"',
                         "echo 'gh pr merge 7'", "gh pr merge --help", "bash -c 'grep \"gh pr merge\" x'",
                         "bash script.sh"):
-            self.assertEqual(self.run_hook(command, self.sup), "", command)
+            self.assertEqual(self.run_hook(command), "", command)
 
-    def test_everything_else_is_let_through(self):
-        self.assertEqual(self.run_hook("gh pr merge 7 --merge", self.other), "")  # not a supervisor
-        self.assertEqual(self.run_hook("gh pr merge 7", self.sup, agent_id="a1"), "")  # a builder
-        self.assertEqual(self.run_hook("nh merge --pr 7 --sha abcdef1", self.sup), "")  # nh merge itself
-        self.assertEqual(self.run_hook("gh pr view 7", self.sup), "")
-        self.assertEqual(self.run_hook("NH_RAW_MERGE=1 gh pr merge 7 --merge", self.sup), "")  # the escape hatch
-        self.assertIn("escaped\tNH_RAW_MERGE=1", (self.tmp / "merge-guard.log").read_text(encoding="utf-8"))
+    def test_a_repo_nh_doesnt_manage_is_let_through(self):
+        other = core.posix(self.other)
+        for command in ("gh pr merge 7 -R else/lib", "gh -R else/lib pr merge 7", f'cd "{other}" && gh pr merge 7',
+                        "GH_REPO=else/lib gh pr merge 7", "gh pr merge https://github.com/else/lib/pull/7 --merge"):
+            self.assertEqual(self.run_hook(command), "", command)
+        self.assertEqual(self.run_hook("gh pr merge 7", self.other), "")
+        app = core.posix(self.app)
+        for command in ("gh pr merge 7 -R acme/app", f"cd {app}; gh pr merge 7", f"(cd {app} && gh pr merge 7)",
+                        "gh pr merge https://github.com/acme/app/pull/7", "gh pr merge 1; gh pr merge 2 -R acme/app"):
+            self.assertIn('"deny"', self.run_hook(command, self.other), command)
+        for command in (f"(cd {other} && ls); gh pr merge 7",  # the merge itself still runs here
+                        'gh pr merge 7 --body "as https://github.com/else/lib/pull/3 did"'):
+            self.assertIn('"deny"', self.run_hook(command), command)
+
+    def test_a_repo_it_cant_tell_is_refused_and_says_how_to_name_it(self):
+        for command in ('cd "$DIR" && gh pr merge 7', "gh pr merge 7 -R $REPO", "popd; gh pr merge 7"):
+            self.assertIn("couldn't tell which repo", self.run_hook(command, self.other), command)
+        self.assertIn("(repository)", self.tool(self.tmp / "none", number=7))
+        self.settings.write_text("", encoding="utf-8")  # nh manages nothing here: nothing to guard
+        self.assertEqual(self.run_hook('cd "$DIR" && gh pr merge 7'), "")
+
+    def test_the_repo_named_wins_over_the_folder_however_it_is_quoted_or_wrapped(self):
+        for args in ('--body "done" -R "{}"', '--subject "x" --repo "{}"', "--body 'a b' --repo='{}' -t \"c d\"", "-sdR {}",
+                     "\\\n  --merge \\\n  --repo {}", "\\\r\n  -R {}", '--body "it said \\"-R no/no\\"" -R {}',
+                     '--body "$(cat notes.md)" -R {}', "$(gh pr list -q x) -R {}", "-b https://github.com/x/y/pull/1 -R {}"):
+            command = "gh pr merge 5 " + args
+            self.assertIn('"deny"', self.run_hook(command.format("acme/app"), self.other), command)
+            self.assertEqual(self.run_hook(command.format("else/lib")), "", command)
+        for args in ("`\n  --repo {}", "`\r\n -R '{}'", "(gh pr list -q x) -R {}", '--body "say `"hi`"" -R {}'):
+            command = "gh pr merge 5 " + args
+            self.assertIn('"deny"', self.run_hook(command.format("acme/app"), self.other, tool_name="PowerShell"), command)
+            self.assertEqual(self.run_hook(command.format("else/lib"), tool_name="PowerShell"), "", command)
+
+    def test_a_merge_counts_whatever_wraps_it(self):
+        for command in ("for n in 5 6; do gh pr merge $n --merge; done", "if true; then gh pr merge 5; fi",
+                        "timeout 60 gh pr merge 5", "timeout -k 5 60 gh pr merge 5", "gh pr view 5 & gh pr merge 5",
+                        "! gh pr merge 5", "while ! gh pr merge 5; do sleep 9; done", "gh pr view 5 2>&1 && gh pr merge 5",
+                        'out="$(gh pr merge 5 2>&1)"', 'echo "$(gh pr merge 5)"', "echo `gh pr merge 5`", 'eval "gh pr merge 5"',
+                        "echo 5 | xargs -I{} gh pr merge {}", "gh pr -R acme/app merge 5", "f() { gh pr merge 5; }; f",
+                        "bash <<EOF\ngh pr merge 5\nEOF", "cat > $S/m.sh <<'EOF'\ngh pr merge $1\nEOF\nsh $S/m.sh 5",
+                        "cat <<EOF > m.sh\ngh pr merge 5\nEOF\nchmod +x m.sh && ./m.sh", "bash -c \"bash -c 'gh pr merge 5'\"", "echo it's; gh pr merge 5",
+                        "echo 'gh pr merge 5' | sh", "printf 'gh pr merge 5\\n' | bash -s", "echo gh pr merge 5 | sudo bash",
+                        'bash <<< "gh pr merge 5"', 'bash <<<"gh pr merge 5"',
+                        "gh pr create --title 'a b' --body \"$(bash <<'EOF'\ngh pr merge 5\nEOF\n)\"",
+                        '"$(' * 40 + "; gh pr merge 5"):  # quotes that never close are read once
+            self.assertIn('"deny"', self.run_hook(command), command)
+        for command in ("$out = gh pr merge 5 2>&1", "$out = (gh pr merge 5)", "'gh pr merge 5' | iex", "5, 6 | ForEach-Object { gh pr merge $_ }",
+                        "foreach ($n in 5, 6) { gh pr merge $n }", 'try { gh pr merge 5 } catch { "no" }', 'iex "gh pr merge 5"',
+                        'cd "C:\\"; gh pr merge 5'):
+            self.assertIn('"deny"', self.run_hook(command, tool_name="PowerShell"), command)
+
+    def test_a_cd_counts_only_where_it_surely_holds(self):
+        app, other = core.posix(self.app), core.posix(self.other)
+        self.assertIn('"deny"', self.run_hook(f'bash -c "cd {other} && ls"; gh pr merge 5'))
+        self.assertEqual(self.run_hook(f'bash -c "cd {app} && ls"; gh pr merge 5', self.other), "")
+        self.assertEqual(self.run_hook(f"bash -c 'cd {other} && gh pr merge 5'"), "")
+        for command in (f"pwsh -WorkingDirectory {app} -Command 'gh pr merge 5'", f"env -C {app} gh pr merge 5",
+                        f"if true; then cd {other}; fi; gh pr merge 5", f"{{ cd {app}; }}; gh pr merge 5"):
+            self.assertIn("couldn't tell which repo", self.run_hook(command, self.other), command)
+
+    def test_a_repo_only_the_shell_knows_is_refused(self):
+        for command in ('gh pr merge 5 -R "$env:ORG/app"', "gh pr merge 5 -R (gh repo view)", "$env:GH_REPO = 'acme/app'; gh pr merge 5"):
+            self.assertIn("couldn't tell which repo", self.run_hook(command, self.other, tool_name="PowerShell"), command)
+        for command in ('gh pr merge 5 -R "${ORG}/app"', "gh pr merge 5 -R $(cat repo)", "export GH_REPO=acme/app; gh pr merge 5"):
+            self.assertIn("couldn't tell which repo", self.run_hook(command, self.other), command)
+
+    def test_the_words_as_text_are_let_through(self):
+        for command in ("cat > notes.md <<'EOF'\nThen run:\ngh pr merge 5\nEOF\ngh pr comment 5 -F notes.md; bash x.sh", "cat <<-EOF >> run.sh\n\tgh pr merge 5\n\tEOF",
+                        "git commit -m \"$(cat <<'EOF'\nDon't run\ngh pr merge 5\nEOF\n)\"", "echo gh pr merge 5",
+                        "gh pr create --title 'Refuse bash -c merges' --body \"$(cat <<'EOF'\nNot\ngh pr merge 5\nEOF\n)\"",
+                        "echo 'gh pr merge 5' | tee notes.md", "echo 'gh pr merge 5' | bash lint.sh", "echo 'gh pr merge 5' || bash",
+                        "printf 'gh pr merge 5 -R else/lib\\n' | sh",
+                        "# gh pr merge 5\nls", "gh pr comment 5 --body 'run; gh pr merge 5'", "ls # then gh pr merge 5",
+                        "for f in *.md; do grep 'gh pr merge' $f; done", 'nh piece note P1 "(gh pr merge 5)"'):
+            self.assertEqual(self.run_hook(command), "", command)
+        self.assertEqual(self.run_hook("@'\nDon't run\ngh pr merge 5\n'@ | Set-Content x.md", tool_name="PowerShell"), "")
+
+    def test_nh_merge_the_logged_escape_and_everything_else_go_through(self):
+        for command in ("nh merge --pr 7 --sha abcdef1", "gh pr view 7", "git merge origin/main", "ls"):
+            self.assertEqual(self.run_hook(command), "", command)
+        self.assertFalse((self.tmp / "merge-guard.log").exists())
+        self.assertEqual(self.run_hook("NH_RAW_MERGE=1 gh pr merge 7 --merge"), "")
+        self.assertIn("escaped\tNH_RAW_MERGE=1", self.log())
+
+    def test_an_ordinary_call_reads_no_settings(self):
+        with mock.patch.object(merge.settings, "load", side_effect=AssertionError):
+            self.assertEqual(self.run_hook("git status && ls -la"), "")
+        self.assertFalse(cli._may_merge({"tool_name": "Bash", "tool_input": {"command": "git status"}}))
+
+    def test_bad_input_or_settings_let_the_call_through(self):
+        for text in ("", "not json gh pr merge", "[]", "null", '{"tool_name": "Bash", "tool_input": "gh pr merge 7"}',
+                     '{"tool_name": "Bash", "tool_input": {"command": ["gh", "pr", "merge"]}}', '{"tool_input": {"x": "merge"}}'):
+            self.assertEqual(self.feed(text), "", text)
+        self.settings.write_text("repos = [", encoding="utf-8")
+        self.assertEqual(self.run_hook("gh pr merge 7"), "")
 
     def test_setup_installs_it_beside_the_other_hooks(self):
         self.assertIn(upkeep.MERGE_GUARD, upkeep.HOOKS)
-        self.assertEqual(upkeep.MERGE_GUARD[:2], ("PreToolUse", "Bash|PowerShell"))
+        for name, hit in (("Bash", 1), ("PowerShell", 1), ("mcp__t3-code__pull_request_merge", 1),
+                          ("mcp__t3_code__pull_request_merge", 1), ("mcp__github__merge_pull_request", 1),
+                          ("BashOutput", 0), ("mcp__t3-code__pull_request_read", 0), ("Read", 0)):
+            self.assertEqual(bool(re.search(upkeep.MERGE_GUARD[1], name)), bool(hit), name)
 
 
 if __name__ == "__main__":

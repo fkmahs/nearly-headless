@@ -7,6 +7,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -94,12 +95,14 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--release", default="", help="the tag to release, e.g. v1.2.3 (repos that release by tag)")
     s.add_argument("--dry-run", action="store_true", help="print the steps without doing any of them")
 
-    sub.add_parser("merge-guard", help="Refuses a raw gh pr merge in a supervisor chat (run by a Claude hook)",
-                   description="Claude Code runs it before each Bash or PowerShell call, passing the call as JSON on "
-                               "stdin. In a chat that loaded the supervisor skill, a command running gh pr merge is "
-                               "refused with a pointer to nh merge, unless the command itself carries NH_RAW_MERGE=1; "
-                               "both are logged to merge-guard.log beside the settings file. Everything else is let "
-                               "through. Always exits 0.")
+    sub.add_parser("merge-guard", help="Sends gh pr merge, or an app's merge tool, to nh merge (run by a "
+                                        "Claude and a Codex hook)",
+                   description="Claude Code and Codex run it before each shell or merge-tool call, passing the call as "
+                               "JSON on stdin. In any chat or subagent, gh pr merge or an app's own merge tool on a "
+                               "repo in the settings (or the kit, or a repo it can't tell) is refused with a pointer "
+                               "to nh merge, unless the command itself carries NH_RAW_MERGE=1; both are logged to "
+                               "merge-guard.log beside the settings file. Everything else is let through. Always "
+                               "exits 0.")
 
     sub.add_parser("browser-guard", help="Reminds a chat to select its browser directly, not list them again (run "
                                          "by a Claude hook)",
@@ -842,15 +845,21 @@ def _reply_check(args) -> int:
     return 0
 
 
+def _may_merge(hook: dict) -> bool:
+    """A quick look at the call's text, so an ordinary call loads nothing more: it says merge, or hides its command from a
+    reader (PowerShell's -EncodedCommand)."""
+    return bool(re.search(r"merge|-e(?:c|nc|ncodedcommand)?\b", f"{hook.get('tool_name')} {hook.get('tool_input')}", re.I))
+
+
 def _merge_guard(args) -> int:
-    """Run by a Claude Code PreToolUse hook, so it must never break a chat: any error lets the call through. Refusing
+    """Run by a Claude Code or Codex PreToolUse hook, so it must never break a chat: any error lets the call through. Refusing
     is a JSON "deny" decision on stdout; letting it through is printing nothing."""
     try:
-        from . import merge, settings
         hook = json.loads(sys.stdin.read() or "{}") if not sys.stdin.isatty() else {}
-        if not isinstance(hook, dict):
+        if not isinstance(hook, dict) or not _may_merge(hook):
             return 0
-        decision, command = merge.guard(hook)
+        from . import merge, settings
+        decision, command, refusal = merge.guard(hook, settings.load(settings.path(args.settings)))
         if not decision:
             return 0
         try:
@@ -860,7 +869,7 @@ def _merge_guard(args) -> int:
             pass  # a log that can't be written never changes what Claude does
         if decision == "deny":
             print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                                                     "permissionDecisionReason": merge.REFUSAL}}))
+                                                     "permissionDecisionReason": refusal}}))
     except Exception:  # noqa: BLE001 - bad input, settings or transcript: let the call through
         pass
     return 0

@@ -7,8 +7,8 @@ setup   writes this laptop's settings file (if it has none; else adds any --repo
         hook that gives a supervisor its list when a chat starts or resumes and after its memory is compacted or cleared
         (`nh recall`), the hook
         that holds a supervisor's reply to the format (`nh reply-check`, off until the settings file lists the parts)
-        and the one that names those parts before each turn (`nh reply-check --remind`), the one that refuses a raw
-        gh pr merge in a supervisor chat (`nh merge-guard`), the one that reminds a chat to keep the browser it
+        and the one that names those parts before each turn (`nh reply-check --remind`), the one that sends an
+        agent's gh pr merge, or an app's merge tool, to nh merge (`nh merge-guard`, for Codex too), the one that reminds a chat to keep the browser it
         picked (`nh browser-guard`),
         and an earlier auto-compact window, so long chats re-read less each turn; and, in every repo it lists, git's
         local exclude list of files that never go to GitHub (keepout.py), and its separate list checkout's
@@ -178,20 +178,38 @@ RECALL_START = ("SessionStart", "startup", "recall")  # and when a chat starts, 
 RECALL_RESUME = ("SessionStart", "resume", "recall")  # and when the owner resumes a chat
 REPLY = ("Stop", None, "reply-check")           # holds a supervisor's reply to the format; off until configured
 REMIND = ("UserPromptSubmit", None, "reply-check --remind")  # names those parts before each turn; off the same way
-MERGE_GUARD = ("PreToolUse", "Bash|PowerShell", "merge-guard")  # refuses a raw gh pr merge in a supervisor chat
+MERGE_GUARD = ("PreToolUse", "^(Bash|PowerShell|mcp__.*(pull_request_merge|merge_pull_request))$", "merge-guard")  # sends gh pr merge, or an app's merge tool, to nh merge
+OLD_MATCHERS = {MERGE_GUARD: ("Bash|PowerShell",)}  # what earlier releases installed a hook under: replaced, never doubled
 BROWSER_GUARD = ("PreToolUse", r"mcp__.*__(select_browser|list_connected_browsers)", "browser-guard")  # list browsers only to find one
 HOOKS = (RECALL_START, RECALL_RESUME, RECALL, RECALL_CLEAR, REMIND, MERGE_GUARD, BROWSER_GUARD, REPLY)  # every hook setup installs, in a chat's order
 
 
-def hook_command(spec: tuple = RECALL) -> str:
+def hook_file(agent: str = "Claude") -> Path:
+    return codex_dir() / "hooks.json" if agent == "Codex" else claude_dir() / "settings.json"
+
+
+def _short(path: Path) -> str:
+    """A Windows path with no space or sign cmd reads: its 8.3 name when it holds one."""
+    if not re.search(r"[ &()^]", str(path)):
+        return str(path)
+    import ctypes
+    out = ctypes.create_unicode_buffer(1024)
+    return out.value if ctypes.windll.kernel32.GetShortPathNameW(str(path), out, 1024) else str(path)
+
+
+def hook_command(spec: tuple = RECALL, agent: str = "Claude") -> str:
     """The kit's own launcher by its absolute path, never through PATH, so a hook runs this checkout whatever PATH
     holds. Claude Code runs hook commands in Git Bash on Windows, and directly on macOS and Linux, where bin/nh is
-    executable (git keeps its mode), so the sh launcher works everywhere."""
+    executable (git keeps its mode), so the sh launcher works everywhere. Codex on Windows runs them in cmd,
+    in a way that breaks a quoted or escaped path (0.180.0), so there it is unquoted, by its short name if it has a
+    space (a drive with short names turned off has none: the hook then fails and lets calls through)."""
+    if agent == "Codex" and sys.platform == "win32":
+        return f"{_short(KIT / 'bin' / 'nh.cmd')} {spec[2]}"
     return f'"{core.posix(KIT / "bin" / "nh")}" {spec[2]}'
 
 
-def _hook(spec: tuple = RECALL) -> dict:
-    return {"type": "command", "command": hook_command(spec), "timeout": 30}
+def _hook(spec: tuple = RECALL, agent: str = "Claude") -> dict:
+    return {"type": "command", "command": hook_command(spec, agent), "timeout": 30}
 
 
 _LAUNCHER = re.compile(r'^"?(?:(.*)/bin/)?(?:wk|nh)(?:\.cmd)?"?\s')  # the kit's launcher: by path, or bare on PATH
@@ -206,41 +224,46 @@ def _ours(h, spec: tuple = RECALL) -> bool:
 
 
 def _hook_groups(path: Path, spec: tuple = RECALL) -> tuple[dict, list]:
-    """Claude's settings file and this event's hook groups; KitError when it can't be read safely."""
+    """An agent's hooks file and this event's hook groups; KitError when it can't be read safely."""
     data = core.read_json(path) if path.is_file() else {}
     hooks = data.get("hooks", {}) if isinstance(data, dict) else None
     groups = hooks.get(spec[0], []) if isinstance(hooks, dict) else None
     if not isinstance(groups, list):
-        raise KitError(f"{core.posix(path)} is not shaped as Claude expects")
+        raise KitError(f"{core.posix(path)} is not shaped as expected")
     return data, groups
 
 
-def _has_hook(groups: list, spec: tuple = RECALL) -> bool:
-    return any(g.get("matcher") == spec[1] and _hook(spec) in (g.get("hooks") or [])
+def _has_hook(groups: list, spec: tuple = RECALL, agent: str = "Claude") -> bool:
+    return any(g.get("matcher") == spec[1] and _hook(spec, agent) in (g.get("hooks") or [])
                for g in groups if isinstance(g, dict))
 
 
-def install_hook(spec: tuple = RECALL) -> dict:
-    """Add one of the kit's hooks (RECALL by default, or REPLY) to ~/.claude/settings.json beside everything already
-    there; an older copy of it (nearly-headless moved folders) is replaced, and a settings file that can't be read is never
-    rewritten."""
-    path = claude_dir() / "settings.json"
+def install_hook(spec: tuple = RECALL, agent: str = "Claude") -> dict:
+    """Add one of the kit's hooks (RECALL by default, or REPLY) to the agent's hooks file (hook_file) beside everything
+    already there; an older copy of it (nearly-headless moved folders, or the hook covers more tools now) is replaced
+    (for Codex where it stood: it remembers which hooks you trust by their place), and a file that can't be read is
+    never rewritten."""
+    path = hook_file(agent)
     try:
         data, groups = _hook_groups(path, spec)
     except KitError as exc:
         return {"installed": False, "file": core.posix(path), "why": f"{exc}; add the hook by hand (docs/install.md)"}
-    if _has_hook(groups, spec):
+    old = OLD_MATCHERS.get(spec, ())
+    if _has_hook(groups, spec, agent) and not any(
+            _ours(h, spec) for g in groups if isinstance(g, dict) and g.get("matcher") in old for h in g.get("hooks") or []):
         return {"installed": True, "changed": False, "file": core.posix(path)}
+    ours = {"hooks": [_hook(spec, agent)]} if spec[1] is None else {"matcher": spec[1], "hooks": [_hook(spec, agent)]}
     kept = []
     for g in groups:
-        hooks = g.get("hooks") if isinstance(g, dict) and g.get("matcher") == spec[1] else None
+        hooks = g.get("hooks") if isinstance(g, dict) and g.get("matcher") in (spec[1], *old) else None
         if isinstance(hooks, list) and any(_ours(h, spec) for h in hooks):
             g = g | {"hooks": [h for h in hooks if not _ours(h, spec)]}
-            if not g["hooks"]:
-                continue  # it held only our older hook
+            if not g["hooks"]:  # it held only our older hook
+                if agent == "Claude" or ours in kept:
+                    continue
+                g = ours
         kept.append(g)
-    ours = {"hooks": [_hook(spec)]} if spec[1] is None else {"matcher": spec[1], "hooks": [_hook(spec)]}
-    data.setdefault("hooks", {})[spec[0]] = kept + [ours]
+    data.setdefault("hooks", {})[spec[0]] = kept + ([] if ours in kept else [ours])
     core.write_json(path, data)
     return {"installed": True, "changed": True, "file": core.posix(path)}
 
@@ -252,6 +275,32 @@ WINDOW = "autoCompactWindow"     # the context size (tokens) at which Claude com
 # re-read tokens) while keeping the 200K-280K range that has worked well, and leaves about 170K of room above the
 # ~85K a chat is back to after compacting, so a large read doesn't set off compaction after compaction.
 WINDOW_DEFAULT = 256_000
+
+
+def install_codex_hook() -> dict:
+    """The merge guard for Codex, when it is on the laptop. Codex runs a new or changed hook only once its owner has
+    reviewed it, so the result says how."""
+    if not codex_dir().is_dir():
+        return {}
+    done = install_hook(MERGE_GUARD, "Codex")
+    return {"codex_merge_guard_hook": done | ({} if codex_trusts() else {"next": CODEX_TRUST})}
+
+
+CODEX_TRUST = "Codex skips it until you trust it: in Codex, run /hooks once and trust nh merge-guard"
+
+
+def codex_trusts() -> bool:
+    """Codex's config.toml records the owner's yes to the merge guard, by the hook's file and place in it. A yes to
+    an older form of the hook looks the same here; Codex itself asks again then."""
+    try:
+        groups = _hook_groups(hook_file("Codex"), MERGE_GUARD)[1]
+        state = tomllib.loads((codex_dir() / "config.toml").read_text(encoding="utf-8"))["hooks"]["state"]
+        places = {f"pre_tool_use:{i}:{n}" for i, g in enumerate(groups) for n, h in enumerate(g["hooks"])
+                  if _ours(h, MERGE_GUARD)}
+        return any(v.get("trusted_hash") and v.get("enabled") is not False for k, v in state.items()
+                   for p in places if k.endswith(":" + p) and core.same_path(k[:-len(p) - 1], hook_file("Codex")))
+    except (KitError, OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
 
 
 def _setting(path: Path, key: str):
@@ -554,7 +603,7 @@ def setup(where: Path, owner: str = "", repos: list[str] = (), skills: Path | No
             "expectations": install_expectations(settings.load(where)), "hook": install_hook(), "clear_hook": install_hook(RECALL_CLEAR),
             "start_hook": install_hook(RECALL_START), "resume_hook": install_hook(RECALL_RESUME), "reply_hook": install_hook(REPLY),
             "remind_hook": install_hook(REMIND), "merge_guard_hook": install_hook(MERGE_GUARD),
-            "browser_guard_hook": install_hook(BROWSER_GUARD), "push": install_push(), "compact_window": install_window(),
+            "browser_guard_hook": install_hook(BROWSER_GUARD), **install_codex_hook(), "push": install_push(), "compact_window": install_window(),
             "keep_out": install_keepout(settings.load(where)), "privacy_guard": install_guard(settings.load(where)),
             "old_signin_jobs": remove_old_jobs(),
             "agents": [a["agent"] for a in agents()],
@@ -733,22 +782,25 @@ def hook_check() -> list[dict]:
                        (RECALL_RESUME, "Claude: supervisors get their list when a chat resumes (nh recall hook)"),
                        (REMIND, "Claude: supervisors are reminded of the parts in [reply] require before each turn, "
                                 "when set (nh reply-check --remind hook)"),
-                       (MERGE_GUARD, "Claude: a raw gh pr merge in a supervisor chat is refused, pointing to nh merge "
+                       (MERGE_GUARD, "Claude: gh pr merge and apps' own merge tools are refused on the repos nh manages "
                                      "(nh merge-guard hook)"),
                        (BROWSER_GUARD, "Claude: a chat that lists the browsers again mid-work is reminded to select "
                                        "the map's browser directly (nh browser-guard hook)")):
         found.append({"ok": bool(hook_installed(spec)), "check": what})
+    if codex_dir().is_dir():
+        found.append({"ok": bool(hook_installed(MERGE_GUARD, "Codex")),
+                      "check": "Codex: gh pr merge and apps' own merge tools are refused on the repos nh manages (nh merge-guard hook)"})
     return found
 
 
-def hook_installed(spec: tuple) -> bool | None:
-    """Claude's settings file has this hook (from this nearly-headless, or another working folder of it); None when that
+def hook_installed(spec: tuple, agent: str = "Claude") -> bool | None:
+    """The agent's hooks file has this hook (from this nearly-headless, or another working folder of it); None when that
     file can't be read safely."""
     try:
-        groups = _hook_groups(claude_dir() / "settings.json", spec)[1]
+        groups = _hook_groups(hook_file(agent), spec)[1]
     except KitError:
         return None
-    return _has_hook(groups, spec) or _same_kit(groups, spec)
+    return _has_hook(groups, spec, agent) or _same_kit(groups, spec)
 
 
 def push_check() -> list[dict]:
@@ -884,6 +936,8 @@ def doctor(s: dict, where: Path) -> list[dict]:
         add(False, str(exc))
     add(shutil.which("gh") is not None, "GitHub CLI (gh) installed")
     found += claude_checks(kit_checks(s), claude_found()) + docker_check()
+    if codex_dir().is_dir() and not codex_trusts():
+        found.append({"ok": True, "warn": True, "check": f"Codex: the merge guard isn't on yet. {CODEX_TRUST}"})
     for name in s.get("repos") or {}:
         try:
             top = settings.repo(s, name)
