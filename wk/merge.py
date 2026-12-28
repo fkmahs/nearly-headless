@@ -431,14 +431,25 @@ def _cd(folder: Path | None, args: list[str]) -> Path | None:
     return where if where.is_absolute() else folder / where if folder else None
 
 
+def _runs_heredoc(m: re.Match) -> bool:
+    """A heredoc's text is run: it is fed to a shell, or written to a file the same command then runs."""
+    line = m[1] + m[4]
+    if _SHELL_FED.search(line):
+        return True
+    file = re.search(r">\s*[\"']?([^\s\"';|&]+)", line)
+    name = file and re.escape(re.split(r"[\\/]", file[1])[-1])
+    return bool(name and re.search(r"(?:^|[;&|]) *(?:(?:" + _SHELL_FED.pattern + r"|source|[.&]) +(?:-\w+ +)*)?"
+                                   r"[\"']?[^\s;&|\"']*" + name + r"(?![\w.])", m.string[m.end():], re.M | re.I))
+
+
 def _merges(text: str, folder: Path | None, pwsh: bool = False) -> list[str | Path | None]:
     """What each gh pr merge in a shell command merges in: the repo it names, else the folder it runs in, None when
     that can't be told. One rule: the words count wherever they could run, whatever wraps them (a loop, an if, timeout,
-    $( ), bash -c); only a quoted text, a heredoc that isn't fed to a shell, a comment, and what follows echo, grep or
+    $( ), bash -c); only a quoted text, a heredoc that isn't run, a comment, and what follows echo, grep or
     git don't."""
     text = re.sub(r"[\\`]\n", " ", text.replace("\r\n", "\n"))  # a command continued on the next line
     text = _HERESTRING.sub("''", _HEREDOC.sub(
-        lambda m: f"{m[1]} {m[4]}\n" + (m[5] if _SHELL_FED.search(m[1] + m[4]) else ""), text))
+        lambda m: f"{m[1]} {m[4]}\n" + (m[5] if _runs_heredoc(m) else ""), text))
     found, unclosed, escape = [], set(), "`" if pwsh else "\\"
 
     def merge_in(before: list[str], args: list[str], here: Path | None) -> None:

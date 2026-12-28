@@ -437,7 +437,8 @@ class Guard(unittest.TestCase):
                         "! gh pr merge 5", "while ! gh pr merge 5; do sleep 9; done", "gh pr view 5 2>&1 && gh pr merge 5",
                         'out="$(gh pr merge 5 2>&1)"', 'echo "$(gh pr merge 5)"', "echo `gh pr merge 5`", 'eval "gh pr merge 5"',
                         "echo 5 | xargs -I{} gh pr merge {}", "gh pr -R acme/app merge 5", "f() { gh pr merge 5; }; f",
-                        "bash <<EOF\ngh pr merge 5\nEOF", "bash -c \"bash -c 'gh pr merge 5'\"", "echo it's; gh pr merge 5",
+                        "bash <<EOF\ngh pr merge 5\nEOF", "cat > $S/m.sh <<'EOF'\ngh pr merge $1\nEOF\nsh $S/m.sh 5",
+                        "cat <<EOF > m.sh\ngh pr merge 5\nEOF\nchmod +x m.sh && ./m.sh", "bash -c \"bash -c 'gh pr merge 5'\"", "echo it's; gh pr merge 5",
                         '"$(' * 40 + "; gh pr merge 5"):  # quotes that never close are read once
             self.assertIn('"deny"', self.run_hook(command), command)
         for command in ("$out = gh pr merge 5 2>&1", "$out = (gh pr merge 5)", "5, 6 | ForEach-Object { gh pr merge $_ }",
@@ -461,7 +462,7 @@ class Guard(unittest.TestCase):
             self.assertIn("couldn't tell which repo", self.run_hook(command, self.other), command)
 
     def test_the_words_as_text_are_let_through(self):
-        for command in ("cat > notes.md <<'EOF'\nThen run:\ngh pr merge 5\nEOF\nls", "cat <<-EOF >> run.sh\n\tgh pr merge 5\n\tEOF",
+        for command in ("cat > notes.md <<'EOF'\nThen run:\ngh pr merge 5\nEOF\ngh pr comment 5 -F notes.md; bash x.sh", "cat <<-EOF >> run.sh\n\tgh pr merge 5\n\tEOF",
                         "git commit -m \"$(cat <<'EOF'\nDon't run\ngh pr merge 5\nEOF\n)\"", "echo gh pr merge 5",
                         "# gh pr merge 5\nls", "gh pr comment 5 --body 'run; gh pr merge 5'", "ls # then gh pr merge 5",
                         "for f in *.md; do grep 'gh pr merge' $f; done", 'nh piece note P1 "(gh pr merge 5)"'):
