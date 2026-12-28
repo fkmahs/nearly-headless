@@ -240,11 +240,30 @@ def name_problems(name: str) -> list[str]:
     return why
 
 
-def _has_brief(text: str) -> bool:
-    """Text other than the title before the log."""
-    lines = text.lstrip("\ufeff").splitlines()
-    first = min(_log(lines), default=len(lines))
-    return any(x.strip() for x in lines[1:first])
+def note_shape(text: str, pid: str) -> list[str]:
+    """Structural checks only. The supervisor judges the content."""
+    problems = []
+    if not re.match(rf"# {re.escape(pid)} · [^\s]", text.lstrip("\ufeff")):
+        problems.append(f"start with # {pid} · Name")
+    parts = work.note_parts(text)
+    labels = [label for label, _ in parts]
+    previous = -1
+    for label in work.NOTE_LABELS:
+        if label not in labels:
+            problems.append(f"missing {label}")
+            continue
+        if labels.count(label) > 1:
+            problems.append(f"repeated {label}")
+        index = labels.index(label)
+        if index < previous:
+            problems.append(f"put {label} before {labels[previous]}")
+        else:
+            previous = index
+        if not parts[index][1]:
+            problems.append(f"empty {label}")
+    if (words := len(text.split())) > 350:
+        problems.append(f"{words} words (350 maximum)")
+    return problems
 
 
 # ---------------------------------------------------------------- GitHub and git, once per repo
@@ -618,9 +637,13 @@ def _pieces(name: str, product: str, r: work.Repo, facts: dict, today: date) -> 
             add("stale", pid, f"has been a to-do with no change or note line for {(today - touched).days} days",
                 f"ask the owner: start it, park it (nh piece note {name} {product} {pid} --add \"Parked: <why>\") or "
                 f"drop it ({set_} {pid} --state dropped)")
-        if is_open and not _has_brief(text):
-            add("note", pid, "note has no brief before its first dated line",
-                f"nh piece note {name} {product} {pid} --file <note with the brief on top>")
+        if st in ("building", "ready"):
+            problems = note_shape(text, pid)
+            if len(_log(text.splitlines())) > 5:
+                problems.append("fold the dated lines into the sections")
+            if problems:
+                add("note", pid, "note: " + ", ".join(problems),
+                    f"nh piece note {name} {product} {pid} --file <note.md>")
         for what in _note_problems(text, today):
             # only a person knows the right date, or what a long line comes down to
             by_hand = "correct the dates" if "future" in what else "shorten them (detail goes in the PR)" \

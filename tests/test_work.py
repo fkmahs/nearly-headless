@@ -18,6 +18,17 @@ os.environ["NH_AUTO_UPDATE"] = "0"  # tests never reach GitHub; the daily check 
 
 from wk import cli, core, settings, work  # noqa: E402
 
+NOTE = """# P1 · Aged debt view
+**Goal:** show debt by age band.
+**Done when:** bands appear
+**Now:** waiting
+**Decided:** none
+**Where:**
+- reports
+**Don't:** none
+**Next:** start
+"""
+
 
 def sh(cwd, *args):
     return subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True, text=True,
@@ -54,6 +65,11 @@ class Work(unittest.TestCase):
         self.assertEqual(self.wk("product", "add", "acme", "reports", "--line", "Monthly reports")[0], 0)
         self.wk("product", "add", "acme", "portal", "--line", "The customer portal")
 
+    def save_note(self, pid="P1"):
+        brief = self.tmp / "brief.md"
+        brief.write_text(NOTE.replace("P1", pid), encoding="utf-8")
+        self.assertEqual(self.wk("piece", "note", "acme", "reports", pid, "--file", str(brief))[0], 0)
+
     def wk(self, *argv):
         out, err = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err):
@@ -80,13 +96,14 @@ class Work(unittest.TestCase):
                                  f'list = "{core.posix(lst)}"\n', encoding="utf-8")
         self.assertEqual(self.wk("product", "add", "acme", "reports", "--line", "Monthly reports")[0], 0)
         self.assertEqual(self.wk("piece", "add", "acme", "reports", "Audit fixes")[0], 0)
+        self.save_note()
         self.assertEqual(self.wk("piece", "set", "acme", "reports", "P1", "--state", "ready")[0], 0)
         self.assertEqual(self.wk("piece", "note", "acme", "reports", "P1", "--add", "Ready at abc")[0], 0)
         self.assertEqual(sh(self.app, "rev-parse", "HEAD"), before)  # the code checkout got no commit
         shown = subprocess.run(["git", "--git-dir", str(lorigin), "log", "--format=%s", "main"], capture_output=True,
                                text=True, encoding="utf-8").stdout.splitlines()
-        self.assertEqual(shown[:3], ["List: Audit fixes: note added", "List: Audit fixes ready for review",
-                                     "List: new piece: Audit fixes"])
+        self.assertEqual(shown[:4], ["List: Audit fixes: note added", "List: Audit fixes ready for review",
+                                     "List: Audit fixes: note rewritten", "List: new piece: Audit fixes"])
         self.assertIn("Audit fixes", self.wk("piece", "list", "acme", "reports")[1])
         self.assertIn("Audit fixes", self.wk("status")[1])
         r = work.Repo(settings.load(self.settings), "acme")
@@ -111,6 +128,7 @@ class Work(unittest.TestCase):
     def test_pieces_are_one_row_each_and_status_is_computed(self):
         self.wk("piece", "add", "acme", "reports", "Aged debt view")
         self.wk("piece", "add", "acme", "reports", "Export to CSV")
+        self.save_note()
         code, out = self.wk("piece", "set", "acme", "reports", "p1", "--state", "building", "--pr", "12")
         self.assertEqual(code, 0)
         self.assertIn('"push": "pushed"', out)
@@ -167,13 +185,13 @@ class Work(unittest.TestCase):
         self.wk("piece", "add", "acme", "reports", "Aged debt view")
         self.assertIn("P1 has no note yet", self.wk("piece", "note", "acme", "reports", "P1")[1])
         brief = self.tmp / "brief.md"
-        brief.write_text("# P1 · Aged debt view\n\nBrief: show debt by age band.\n", encoding="utf-8")
+        brief.write_text(NOTE, encoding="utf-8")
         self.assertEqual(self.wk("piece", "note", "acme", "reports", "p1", "--file", str(brief))[0], 0)
         code, out = self.wk("piece", "note", "acme", "reports", "P1", "--add", "Owner chose 30/60/90 bands")
         self.assertEqual(code, 0)
         self.assertIn('"push": "pushed"', out)
         on_github = self.on_github(".work/reports/notes/P1.md")
-        self.assertIn("Brief: show debt by age band.", on_github)
+        self.assertIn("**Goal:** show debt by age band.", on_github)
         self.assertRegex(on_github, r"- \d{4}-\d{2}-\d{2}: Owner chose 30/60/90 bands\n$")
         self.assertIn("Owner chose 30/60/90 bands", self.wk("piece", "note", "acme", "reports", "P1")[1])
         status = json.loads(self.wk("--json", "status")[1])
@@ -203,6 +221,7 @@ class Work(unittest.TestCase):
         brief = self.tmp / "final.md"
         brief.write_text("# P1 · Aged debt view\n\nOutcome: shipped.\n", encoding="utf-8")
         self.assertEqual(self.wk("piece", "note", "acme", "reports", "P1", "--file", str(brief))[0], 0)  # tidy-up
+        self.save_note()
         self.wk("piece", "set", "acme", "reports", "P1", "--state", "building")  # reopened on the owner's word
         self.assertEqual(self.wk("piece", "note", "acme", "reports", "P1", "--add", "Reopened")[0], 0)
 
@@ -386,6 +405,7 @@ class Work(unittest.TestCase):
         backdate_finished(path, "2026-10-20")  # it first finished on 10-20
         finished = lambda: work.pieces(work.Repo(settings.load(self.settings), "acme"), "reports")[0]["finished"]
         self.assertEqual(finished(), "2026-10-20")
+        self.save_note()
         self.wk("piece", "set", "acme", "reports", "P1", "--state", "building")
         self.assertEqual(finished(), "2026-10-20")
         self.wk("piece", "set", "acme", "reports", "P1", "--state", "merged", "--pr", "1")
@@ -420,6 +440,7 @@ class Work(unittest.TestCase):
         backdate()
         self.wk("piece", "set", "acme", "reports", "P1", "--state", "done")  # merged then done keeps its day
         self.assertEqual(finished(), "2026-10-20")
+        self.save_note()
         self.wk("piece", "set", "acme", "reports", "P1", "--state", "ready")  # reopened
         self.assertEqual(finished(), "2026-10-20")
         self.wk("piece", "set", "acme", "reports", "P1", "--state", "done")  # done again: finished again
@@ -593,6 +614,7 @@ class Work(unittest.TestCase):
         self.wk("product", "set", "acme", "reports", "--supervisor", f"claude://claude.ai/epitaxy/{sid}")
         self.wk("piece", "add", "acme", "reports", "Later idea")
         self.wk("piece", "add", "acme", "reports", "Faster export")
+        self.save_note("P2")
         self.wk("piece", "set", "acme", "reports", "P2", "--state", "building", "--branch", "p2-export", "--pr", "7",
                 "--chat", "agent:abc123")
         self.wk("piece", "note", "acme", "reports", "P2", "--add", "Pat: ship it to staging first")
@@ -805,6 +827,7 @@ class Work(unittest.TestCase):
             out = self.recall(hook)[1]
         lines = out.splitlines()
         self.assertIn("To fix (yours, unless marked; nh check acme reports for all):", lines)
+        self.assertEqual([x.split(":")[0] for x in lines if "missing Goal" in x], ["- P1"])
         fix = [x for x in lines if x.startswith("- P3: name has") or "(needs the owner's yes)" in x]
         self.assertEqual(len(fix), 3, out)  # P3's name; P2 untouched for a month and the billing file, the owner's
         self.assertTrue(any(x.startswith("- P2 (needs the owner's yes): has been a to-do") for x in fix), out)
@@ -825,7 +848,7 @@ class Work(unittest.TestCase):
         start = lines.index("To fix (yours, unless marked; nh check acme reports for all):")
         more = next(i for i, x in enumerate(lines) if "more to fix" in x)
         self.assertGreater(more - start - 1, 0)  # some to-fix lines still show
-        self.assertEqual(lines[more], f"{3 + 76 - (more - start - 1)} more to fix: nh check acme reports")
+        self.assertEqual(lines[more], f"{4 + 76 - (more - start - 1)} more to fix: nh check acme reports")
 
     def test_recall_is_quiet_in_other_chats_and_never_fails(self):
         self.wk("piece", "add", "acme", "reports", "Aged debt view")
@@ -852,10 +875,8 @@ class Work(unittest.TestCase):
     def queued_list(self):
         for name in ("Faster export", "Aged debt view", "Fix totals", "Old idea", "Login page"):
             self.wk("piece", "add", "acme", "reports", name)
-        brief = self.tmp / "brief.md"
-        brief.write_text("# brief\n\nGoal: ...\n", encoding="utf-8")
         for pid in ("P1", "P2", "P3", "P4", "P5"):
-            self.wk("piece", "note", "acme", "reports", pid, "--file", str(brief))
+            self.save_note(pid)
         self.wk("piece", "set", "acme", "reports", "P1", "--state", "building", "--branch", "p1", "--files", "wk/a.py")
         self.wk("piece", "set", "acme", "reports", "P2", "--files", "wk/b.py")
         self.wk("piece", "set", "acme", "reports", "P3", "--files", "wk/")  # overlaps P1, being built

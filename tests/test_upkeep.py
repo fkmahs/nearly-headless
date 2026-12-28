@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ["NH_AUTO_UPDATE"] = "0"  # tests never reach GitHub; the daily check has its own test
 
 from wk import __version__, cli, core, dashboard, guard, keepout, reply, settings, upkeep, work  # noqa: E402
+from tests.test_work import NOTE  # noqa: E402
 
 KIT = Path(__file__).resolve().parents[1]
 BAD_CI = """name: ci
@@ -429,6 +430,7 @@ class Upkeep(unittest.TestCase):
         work.add_product(r, "reports", "Monthly reports")
         work.set_product(r, "reports", "claude://claude.ai/epitaxy/local_sup")
         work.add_piece(r, "reports", "Aged debt view")
+        work.note(r, "reports", "P1", text=NOTE)
         work.set_piece(r, "reports", "P1", state="ready", pr="7", branch="aged-debt",
                        chat="claude://claude.ai/epitaxy/local_bld")
         self.assertEqual(r.products()["reports"], {"line": "Monthly reports",
@@ -989,6 +991,7 @@ class Upkeep(unittest.TestCase):
         r = work.Repo(s, "app")
         work.add_product(r, "reports", "Monthly reports")
         work.add_piece(r, "reports", "Export to CSV")
+        work.note(r, "reports", "P1", text=NOTE)
         work.set_piece(r, "reports", "P1", state="building", branch="csv-export")
 
         def branch(name, commit=True):
@@ -1286,6 +1289,7 @@ class Upkeep(unittest.TestCase):
         r = work.Repo(s, "app")
         work.add_product(r, "reports", "Monthly reports")
         work.add_piece(r, "reports", "Aged debt view")
+        work.note(r, "reports", "P1", text=NOTE)
         work.set_piece(r, "reports", "P1", state="building")
         self.fake_gh([{"databaseId": 2, "status": "completed", "conclusion": "failure", "headBranch": "main"}],
                      note="recent account payments have failed")

@@ -282,6 +282,8 @@ def set_piece(r: Repo, product: str, pid: str, **changes) -> dict:
                      or a not in {x["id"].upper() for x in rows}]:
             raise KitError(f"--after names pieces of this list other than {row['id']}; not one: {', '.join(wrong)}")
         new = changes.get("state")
+        if new in ("building", "ready") and new != row["state"]:
+            _require_note(r, product, row, read_note(r, product, pid))
         if new == "merged" and not changes.get("pr", row["pr"]):
             raise KitError(f"{row['id']} has no PR, so it can't be merged. Work finished without a PR (a finding, an "
                                f"outcome) is done: nh piece set {r.name} {product} {row['id']} --state done")
@@ -354,6 +356,26 @@ def strip_date(line: str, day: str = "") -> str:
     return rest if m[1] == (day or date.today().isoformat()) else f"({m[1]}) {rest}"
 
 
+NOTE_LABELS = ("Goal", "Done when", "Now", "Decided", "Where", "Don't", "Next")
+LABEL = re.compile(r"(?m)^\*\*(" + "|".join(NOTE_LABELS) + r"):\*\*")
+
+
+def note_parts(text: str) -> list[tuple[str, str]]:
+    """Keep repeated labels for the checker. Dated updates don't fill an empty section."""
+    body = "\n".join(line for line in text.splitlines() if not DATED.match(line))
+    parts = LABEL.split(body)
+    return [(key, value.strip()) for key, value in zip(parts[1::2], parts[2::2])]
+
+
+def _require_note(r: Repo, product: str, row: dict, text: str) -> None:
+    from . import check
+    if problems := check.note_shape(text, row["id"]):
+        blank = "\n".join(f"**{label}:**" for label in NOTE_LABELS)
+        raise KitError(f"{row['id']} note: {', '.join(problems)}. Fill in this note and save it with "
+                       f"nh piece note {r.name} {product} {row['id']} --file <note.md>:\n"
+                       f"# {row['id']} · {row['piece']}\n{blank}")
+
+
 def _noted(path: Path, row: dict, add: str = "", text: str | None = None) -> None:
     body = text if text is not None else (path.read_text(encoding="utf-8") if path.is_file()
                                           else f"# {row['id']} · {row['piece']}\n\n")
@@ -399,6 +421,8 @@ def note(r: Repo, product: str, pid: str, add: str = "", text: str | None = None
     add = note_line(add)
     if text is None and not add:
         raise KitError("Give the note's text (--file) or a line to add (--add)")
+    if text is not None and row["state"] not in FINISHED:
+        _require_note(r, product, row, text)
     if text is not None and (n := check.long_lines(text)):
         raise KitError(f"{n} line(s) of that note are over {check.LINE_CHARS} characters, and {NOTE_LINE}")
     path = note_path(r, product, row["id"])
@@ -411,9 +435,9 @@ def note(r: Repo, product: str, pid: str, add: str = "", text: str | None = None
 
 
 def latest(note_text: str) -> str:
-    """The note's newest dated line, for the command center."""
+    """The note's newest dated line, otherwise its current status."""
     lines = [x[2:] for x in note_text.splitlines() if DATED.match(x)]
-    return lines[-1] if lines else ""
+    return lines[-1] if lines else " ".join(dict(note_parts(note_text)).get("Now", "").split())
 
 
 # ---------------------------------------------------------------- questions
@@ -891,11 +915,13 @@ def _pr_state(pr: dict, top: Path) -> str:
 
 
 def _decisions(text: str, name: str) -> list[str]:
-    """The note's dated lines that record the owner's decision, oldest first: "- <date>: <name>: ..." (a typed
+    """The note's decisions followed by dated updates, oldest first: "- <date>: <name>: ..." (a typed
     "(<date>)" before the name allowed) and wk's own "Owner answered Q<n> (...): ..." lines."""
     who = re.escape(name) + ":|" if name else ""
     mark = re.compile(r"^- \d{4}-\d{2}-\d{2}: (?:\(\d{4}-\d{2}-\d{2}\) )?(?:" + who + r"Owner answered Q\d+ )")
-    return [x[2:] for x in text.splitlines() if mark.match(x)]
+    decided = " ".join(dict(note_parts(text)).get("Decided", "").split())
+    return ([decided] if decided and decided.lower() != "none" else []) + [
+        x[2:] for x in text.splitlines() if mark.match(x)]
 
 
 def _recall_list(s: dict, r: Repo, product: str, fields: dict, owner: str, prs: dict, deadline: float) -> dict:
