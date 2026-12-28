@@ -2,6 +2,8 @@
 
 GitHub CI runs the suite on ready PRs. Run `nh test --full` (Docker on Windows and macOS) only if the repo has no CI, CI can't run, or the PR changes CI itself. For instructions alone, run `nh test tests.test_text` if the text row below applies, otherwise nothing. For code, run the nearest modules from your worktree, e.g. `nh test tests.test_turns tests.test_text`. Only named modules run. `nh test --plan` lists mapped checks and flags unmapped files or the last row.
 
+Before merging, run `./tests/mac.sh` on a real Mac in a clean checkout of the exact PR commit. Copy the PASS line into the PR's Ready comment. Do not merge without a pass for that commit.
+
 On Windows and macOS `nh test` runs the checks only in a Linux container, with Docker Desktop: minutes instead of tens of minutes (test_toolkits about 75s instead of 15 minutes). The image (Python 3.12 and git, from `wk-test.Dockerfile`) is built once, in under a minute, and again only when that file changes. The container gets a read-only view of your checkout, copies it to its own disk, has no network and none of your environment, and is removed when it ends. If Docker isn't running, `nh test` starts Docker Desktop and waits up to about 2 minutes; if it still isn't up, or isn't installed, no checks run and `nh test` exits 4 with one line naming what is needed; if the image won't build, no checks run either and it exits 5. It never quits Docker Desktop. Use `--local` for Windows-only or macOS-only tests or one quick class, e.g. `nh test --local tests.test_testmap.Plan`. Linux runs directly. Exit codes and the summary are the same either way.
 
 Each test builds its own practice git repos in its own temp folder.
