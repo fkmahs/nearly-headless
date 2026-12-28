@@ -533,14 +533,14 @@ class Work(unittest.TestCase):
         self.assertIn("NOT ON GITHUB", out)
         self.assertIn("Offline piece", sh(self.app, "log", "-1", "--format=%s"))  # still recorded locally
 
-    def recall(self, hook: dict | str, settings=None, host: str = "") -> tuple[int, str]:
+    def recall(self, hook: dict | str, settings=None, host: str = "", *, codex=False) -> tuple[int, str]:
         """nh recall as Claude's compaction hook runs it: the session as JSON on stdin."""
         out, real = io.StringIO(), (sys.stdin, os.environ.get("CLAUDE_CODE_HOST_SESSION_ID"))
         sys.stdin = io.StringIO(hook if isinstance(hook, str) else json.dumps(hook))
         os.environ["CLAUDE_CODE_HOST_SESSION_ID"] = host
         try:
             with redirect_stdout(out), redirect_stderr(out):
-                code = cli.main(["--settings", str(settings or self.settings), "recall"])
+                code = cli.main(["--settings", str(settings or self.settings), "recall", *(["--codex"] if codex else [])])
         finally:
             sys.stdin = real[0]
             if real[1] is None:
@@ -574,6 +574,36 @@ class Work(unittest.TestCase):
         for other in ("thread:12345678:child", "thread:1234567"):
             with mock.patch.dict(os.environ, T3CODE_THREAD_ID=other):
                 self.assertEqual(self.recall(hook), (0, ""))
+
+    def test_codex_session_start_only_restores_the_recorded_supervisor(self):
+        self.wk("product", "set", "acme", "reports", "--supervisor", "t3-thread://v2/env/thread%3A12345678")
+        self.wk("piece", "add", "acme", "reports", "Report summary")
+        hook = {"hook_event_name": "SessionStart", "session_id": "019af110-0db3-7000-8000-000000000001",
+                "cwd": str(self.app), "transcript_path": None, "permission_mode": "default", "model": "gpt-5",
+                "source": "compact"}
+
+        def run(**extra):
+            return self.recall(hook | extra, codex=True)
+
+        with mock.patch.dict(os.environ, T3CODE_THREAD_ID="thread:12345678"):
+            for source in ("startup", "resume", "compact"):
+                code, out = run(source=source)
+                self.assertEqual(code, 0)
+                result = json.loads(out)["hookSpecificOutput"]
+                self.assertEqual(result["hookEventName"], "SessionStart")
+                self.assertIn("Report summary", result["additionalContext"])
+                self.assertIn(work.WHY[source], result["additionalContext"])
+            self.assertIn("Report summary", run(turn_trigger="agent")[1])
+            for extra in ({"source": "fork"}, {"source": "clear"}, {"agent_id": "child"},
+                          {"hook_event_name": "SubagentStart"}, {"turn_trigger": "agent", "parent_turn_id": "parent"}):
+                self.assertEqual(run(**extra), (0, ""))
+            with mock.patch.object(work, "recall", return_value="界" * 4000):
+                text = json.loads(run()[1])["hookSpecificOutput"]["additionalContext"]
+                self.assertLessEqual(len(text.encode()), 10_000)
+                self.assertTrue(text.endswith("…"))
+        for thread in ("", "thread:12345678:child"):
+            with mock.patch.dict(os.environ, T3CODE_THREAD_ID=thread):
+                self.assertEqual(run(), (0, ""))
 
     def test_a_supervisor_gets_its_list_back_after_compaction(self):
         link = "claude://claude.ai/epitaxy/local_aaaa1111-2222"

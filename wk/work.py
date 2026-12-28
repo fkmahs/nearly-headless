@@ -1088,9 +1088,10 @@ def recall_named(s: dict, repo: str, product: str | None) -> str:
     return _recall_block(s, [(r, product, products[product])])
 
 
-def recall(s: dict, ids: list[str], cwd: Path, source: str = "", thread: str = "") -> str:
+def recall(s: dict, ids: list[str], cwd: Path, source: str = "", thread: str = "",
+           *, supervisor_only: bool = False) -> str:
     """What a supervisor chat reads when it starts or resumes and after its context is compacted or cleared (`source`,
-    from Claude's hook), short enough not to flood it. A list whose recorded supervisor link names one of `ids` (this
+    from the chat hook), short enough not to flood it. A list whose recorded supervisor link names one of `ids` (this
     chat's session ids) is shown: questions for the owner, pieces being built or ready (builder, branch, PR state and
     CI), to-do pieces, each with its newest note line and the owner's newest decisions, turns held and standing
     orders, within RECALL_CAP. Otherwise, after a compaction or clear in a checkout of a repo in the settings, one line
@@ -1124,8 +1125,8 @@ def recall(s: dict, ids: list[str], cwd: Path, source: str = "", thread: str = "
                 here.append((r, product, fields))
     if mine:
         return _recall_block(s, mine, source)
-    if source in ("startup", "resume"):
-        return ""  # a chat that supervises no list starts as Claude starts it
+    if supervisor_only or source in ("startup", "resume"):
+        return ""
     lines = []
     for r, product, _ in here:
         rows = [x for x in _read_tsv(r.dir / product / "pieces.tsv", PIECE_COLUMNS) if x["state"] in OPEN]

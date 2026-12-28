@@ -53,7 +53,7 @@ It writes this laptop's settings file (`~/.nearly-headless/settings.toml`), clon
 
 - **Your own instructions.** Every chat reads the kit's neutral default, `templates/instructions.md`, which describes how the kit's work flows. To use your own, write them in a file of yours, add `instructions = "<that file>"` to the settings file above its first `[table]`, and run setup again.
 - If it says expectations `"installed": false`, you already had your own `~/.claude/CLAUDE.md`: setup never overwrites it. Add the line it shows to that file, and copy in the section from `templates/compact-instructions.md`.
-- **Codex** gets the merge guard too, in `~/.codex/hooks.json`, but skips it, without saying so, until you trust it: in Codex, run `/hooks` once and trust `nh merge-guard`. `nh doctor` shows a warning until then.
+- **Codex** gets two hooks in `~/.codex/hooks.json`. Run `/hooks` in Codex and trust both `nh merge-guard` and `nh recall --codex`. Each needs its own approval, even if you already trusted the merge guard. Until then Codex skips the untrusted hook and `nh doctor` warns you. Recall restores a recorded T3 supervisor's list on start, resume and compaction.
 - If it says hook `"installed": false`, your `~/.claude/settings.json` couldn't be read: fix it, then run setup again.
 - Setup never overwrites the settings file. To add a repo later, run `nh setup --repo "..."` the same way: it adds any repo the file lacks, clones it if its folder is missing, and lists what it added (`"added"`) and what was already there (`"already_there"`). To change a repo, edit that file.
 

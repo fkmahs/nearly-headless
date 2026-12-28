@@ -5,7 +5,7 @@ setup   writes this laptop's settings file (if it has none; else adds any --repo
         reads (the file `instructions` names in the settings, else the kit's neutral default) for every coding agent on
         the laptop: Claude always, Codex when it is installed; and Claude's
         hook that gives a supervisor its list when a chat starts or resumes and after its memory is compacted or cleared
-        (`nh recall`), the hook
+        (`nh recall`, also for Codex except on clear), the hook
         that holds a supervisor's reply to the format (`nh reply-check`, off until the settings file lists the parts)
         and the one that names those parts before each turn (`nh reply-check --remind`), the one that sends an
         agent's gh pr merge, or an app's merge tool, to nh merge (`nh merge-guard`, for Codex too), the one that reminds a chat to keep the browser it
@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import csv
 import filecmp
+import hashlib
 import json
 import os
 import re
@@ -171,8 +172,9 @@ def install_skills(target: Path | None = None) -> list[str]:
 RETIRED = ("wwfd",)  # skills nearly-headless no longer ships (wwfd became wwid in 1.54.0)
 
 
-# Claude Code hooks nearly-headless installs: (event, matcher or None, the nh command it runs)
+# Chat hooks nearly-headless installs: (event, matcher or None, the nh command it runs)
 RECALL = ("SessionStart", "compact", "recall")  # after compaction, gives a supervisor its list back
+CODEX_RECALL = ("SessionStart", "^(startup|resume|compact)$", "recall --codex")
 RECALL_CLEAR = ("SessionStart", "clear", "recall")  # the same when the owner clears the chat
 RECALL_START = ("SessionStart", "startup", "recall")  # and when a chat starts, so a supervisor reads its list in one go
 RECALL_RESUME = ("SessionStart", "resume", "recall")  # and when the owner resumes a chat
@@ -278,27 +280,49 @@ WINDOW_DEFAULT = 256_000
 
 
 def install_codex_hook() -> dict:
-    """The merge guard for Codex, when it is on the laptop. Codex runs a new or changed hook only once its owner has
+    """The merge guard and supervisor lists for Codex, when it is on the laptop. Codex runs a new or changed hook only once its owner has
     reviewed it, so the result says how."""
     if not codex_dir().is_dir():
         return {}
     done = install_hook(MERGE_GUARD, "Codex")
-    return {"codex_merge_guard_hook": done | ({} if codex_trusts() else {"next": CODEX_TRUST})}
+    recall = install_hook(CODEX_RECALL, "Codex")
+    if recall["installed"] and not codex_trusts(CODEX_RECALL):
+        recall["next"] = CODEX_RECALL_TRUST
+    return {"codex_merge_guard_hook": done | ({} if codex_trusts() else {"next": CODEX_TRUST}),
+            "codex_recall_hook": recall}
 
 
 CODEX_TRUST = "Codex skips it until you trust it: in Codex, run /hooks once and trust nh merge-guard"
+CODEX_RECALL_TRUST = "Codex skips supervisor lists until you also trust nh recall --codex in /hooks"
 
 
-def codex_trusts() -> bool:
-    """Codex's config.toml records the owner's yes to the merge guard, by the hook's file and place in it. A yes to
-    an older form of the hook looks the same here; Codex itself asks again then."""
+def _recall_hash(command: dict) -> str:
+    """Codex 0.180 hashes the normalized declaration, including the default async flag."""
+    identity = {"event_name": "session_start", "matcher": CODEX_RECALL[1], "hooks": [{"async": False} | command]}
+    data = json.dumps(identity, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return "sha256:" + hashlib.sha256(data.encode()).hexdigest()
+
+
+def codex_trusts(spec: tuple = MERGE_GUARD) -> bool:
+    """Check the enabled approval at this file and position. For recall also verify the command hash,
+    so a previous approval at that position never hides the prompt to trust the new hook."""
     try:
-        groups = _hook_groups(hook_file("Codex"), MERGE_GUARD)[1]
+        groups = _hook_groups(hook_file("Codex"), spec)[1]
         state = tomllib.loads((codex_dir() / "config.toml").read_text(encoding="utf-8"))["hooks"]["state"]
-        places = {f"pre_tool_use:{i}:{n}" for i, g in enumerate(groups) for n, h in enumerate(g["hooks"])
-                  if _ours(h, MERGE_GUARD)}
-        return any(v.get("trusted_hash") and v.get("enabled") is not False for k, v in state.items()
-                   for p in places if k.endswith(":" + p) and core.same_path(k[:-len(p) - 1], hook_file("Codex")))
+        event = "session_start" if spec == CODEX_RECALL else "pre_tool_use"
+        for i, group in enumerate(groups):
+            if group.get("matcher") != spec[1]:
+                continue
+            for n, hook in enumerate(group["hooks"]):
+                if not _ours(hook, spec):
+                    continue
+                suffix = f":{event}:{i}:{n}"
+                for key, value in state.items():
+                    if (key.endswith(suffix) and core.same_path(key[:-len(suffix)], hook_file("Codex"))
+                            and value.get("enabled") is not False and value.get("trusted_hash")
+                            and (spec != CODEX_RECALL or value["trusted_hash"] == _recall_hash(hook))):
+                        return True
+        return False
     except (KitError, OSError, ValueError, KeyError, TypeError, AttributeError):
         return False
 
@@ -788,6 +812,8 @@ def hook_check() -> list[dict]:
                                        "the map's browser directly (nh browser-guard hook)")):
         found.append({"ok": bool(hook_installed(spec)), "check": what})
     if codex_dir().is_dir():
+        found.append({"ok": bool(hook_installed(CODEX_RECALL, "Codex")),
+                      "check": "Codex: nh recall --codex is installed for start, resume and compaction"})
         found.append({"ok": bool(hook_installed(MERGE_GUARD, "Codex")),
                       "check": "Codex: gh pr merge and apps' own merge tools are refused on the repos nh manages (nh merge-guard hook)"})
     return found
@@ -936,6 +962,8 @@ def doctor(s: dict, where: Path) -> list[dict]:
         add(False, str(exc))
     add(shutil.which("gh") is not None, "GitHub CLI (gh) installed")
     found += claude_checks(kit_checks(s), claude_found()) + docker_check()
+    if codex_dir().is_dir() and not codex_trusts(CODEX_RECALL):
+        found.append({"ok": True, "warn": True, "check": CODEX_RECALL_TRUST})
     if codex_dir().is_dir() and not codex_trusts():
         found.append({"ok": True, "warn": True, "check": f"Codex: the merge guard isn't on yet. {CODEX_TRUST}"})
     for name in s.get("repos") or {}:

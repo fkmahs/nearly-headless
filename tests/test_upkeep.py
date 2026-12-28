@@ -1135,7 +1135,10 @@ class Upkeep(unittest.TestCase):
         launcher = str(upkeep.KIT / 'bin' / 'nh.cmd') if sys.platform == "win32" else f'"{core.posix(upkeep.KIT)}/bin/nh"'
         ours = {"matcher": upkeep.MERGE_GUARD[1], "hooks": [
             {"type": "command", "command": f"{launcher} merge-guard", "timeout": 30}]}
-        self.assertEqual(core.read_json(path), {"description": "mine", "hooks": {"PreToolUse": [mine, ours], "Stop": [mine]}})
+        recall = {"type": "command", "command": f"{launcher} recall --codex", "timeout": 30}
+        self.assertEqual(core.read_json(path), {"description": "mine", "hooks": {
+            "PreToolUse": [mine, ours], "Stop": [mine],
+            "SessionStart": [{"matcher": "^(startup|resume|compact)$", "hooks": [recall]}]}})
         self.assertEqual(config.read_text(encoding="utf-8"), 'model = "x"\n')
         self.assertTrue(upkeep.hook_check()[-1]["ok"])
         if sys.platform == "win32":  # Codex on Windows breaks a quoted path, so one with a space goes by its short name
@@ -1144,12 +1147,37 @@ class Upkeep(unittest.TestCase):
             spaced.write_text("", encoding="utf-8")
             self.assertNotRegex(upkeep._short(spaced), " ")
             self.assertTrue(core.same_path(upkeep._short(spaced), spaced))
-        warned = lambda: any("/hooks" in c["check"] and c.get("warn") for c in upkeep.doctor({}, self.settings))  # noqa: E731
+        warned = lambda: any("trust nh merge-guard" in c["check"] and c.get("warn") for c in upkeep.doctor({}, self.settings))  # noqa: E731
         self.assertTrue(warned())
         for place, trusted in (("0:0", False), ("1:0", True)):  # Codex keeps each yes by the hook's file and place
             config.write_text(f"[hooks.state.'{path}:pre_tool_use:{place}']\ntrusted_hash = \"sha256:1\"\n", encoding="utf-8")
             self.assertEqual((upkeep.codex_trusts(), warned()), (trusted, not trusted))
-        self.assertNotIn("next", upkeep.install_codex_hook()["codex_merge_guard_hook"])
+        # Upgrade an existing install with a trusted guard and an unrelated SessionStart entry.
+        data = core.read_json(path)
+        data["hooks"]["SessionStart"] = [mine]
+        core.write_json(path, data)
+        done = upkeep.install_codex_hook()
+        self.assertNotIn("next", done["codex_merge_guard_hook"])
+        self.assertFalse(done["codex_merge_guard_hook"]["changed"])
+        self.assertEqual(core.read_json(path)["hooks"]["PreToolUse"], [mine, ours])
+        self.assertEqual(done["codex_recall_hook"]["next"], upkeep.CODEX_RECALL_TRUST)
+        self.assertTrue(any(c.get("warn") and "trust nh recall" in c["check"]
+                            for c in upkeep.doctor({}, self.settings)))
+        # Checked against hooks/list in Codex 0.180.
+        self.assertEqual(upkeep._recall_hash(recall | {"command": "nh recall --codex"}),
+                         "sha256:dc059c3234016b1f31f399785acab8c6e600410ece3b8f4dc3baed9da05de04d")
+        guard = config.read_text(encoding="utf-8")
+        for place, digest, enabled, trusted in (("0:0", upkeep._recall_hash(recall), True, False),
+                                                ("1:0", "old", True, False),
+                                                ("1:0", upkeep._recall_hash(recall), False, False),
+                                                ("1:0", upkeep._recall_hash(recall), True, True)):
+            config.write_text(guard + f"[hooks.state.'{path}:session_start:{place}']\n"
+                              f'trusted_hash = "{digest}"\nenabled = {str(enabled).lower()}\n', encoding="utf-8")
+            result = upkeep.install_codex_hook()["codex_recall_hook"]
+            self.assertFalse(result["changed"])
+            self.assertEqual("next" not in result, trusted)
+            self.assertEqual(any(c.get("warn") and "trust nh recall" in c["check"]
+                                 for c in upkeep.doctor({}, self.settings)), not trusted)
         path.write_text("[1]", encoding="utf-8")
         self.assertFalse(upkeep.install_codex_hook()["codex_merge_guard_hook"]["installed"])
         self.assertEqual(path.read_text(encoding="utf-8"), "[1]")

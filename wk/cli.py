@@ -259,6 +259,7 @@ def parser() -> argparse.ArgumentParser:
                                    "Without arguments, read session JSON from stdin and always exit 0.")
     s.add_argument("repo", nargs="?")
     s.add_argument("product", metavar="list", nargs="?")
+    s.add_argument("--codex", action="store_true", help="Read a Codex SessionStart event for a T3 supervisor")
 
     s = sub.add_parser("reply-check", help="Sends a supervisor back to add a missing part of its reply (run by a Claude hook)",
                    description="Claude Code runs it when a chat is about to stop, passing the turn as JSON on stdin. "
@@ -727,7 +728,7 @@ def _hours(args, s, cwd):
 
 
 def _recall(args, cwd) -> int:
-    """Run by a Claude Code hook at session start, so it must never fail it: no daily update, and any error prints
+    """Run by a chat hook at session start, so it must never fail it: no daily update, and any error prints
     nothing and still exits 0. A subagent (a builder) gets nothing: its brief is its memory."""
     try:
         from . import settings, work
@@ -737,10 +738,24 @@ def _recall(args, cwd) -> int:
         if not isinstance(hook, dict) or hook.get("agent_id"):
             return 0
         ids = [str(hook.get("session_id") or ""), os.environ.get("CLAUDE_CODE_HOST_SESSION_ID", "")]
+        thread = os.environ.get("T3CODE_THREAD_ID", "")
+        source = str(hook.get("source") or "")
+        if args.codex:
+            # Codex routes helpers to SubagentStart. SessionStart has no turn metadata in 0.180.
+            if (not thread or hook.get("hook_event_name") != "SessionStart"
+                    or source not in ("startup", "resume", "compact") or hook.get("parent_turn_id")
+                    or hook.get("turn_trigger") not in (None, "user", "agent")):
+                return 0
+            ids = []  # only a recorded T3 link, never a Claude session or a nearby repo
         here = Path(hook["cwd"]).resolve() if hook.get("cwd") else cwd
-        text = work.recall(settings.load(settings.path(args.settings)), ids, here, str(hook.get("source") or ""),
-                           os.environ.get("T3CODE_THREAD_ID", ""))
-        if text:
+        text = work.recall(settings.load(settings.path(args.settings)), ids, here, source, thread,
+                           supervisor_only=args.codex)
+        if text and args.codex:
+            # Codex spills context above 2,500 estimated tokens (four UTF-8 bytes each) to disk.
+            if len(text.encode()) > 10_000:
+                text = text.encode()[:9997].decode(errors="ignore") + "…"
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}))
+        elif text:
             print(text)
     except Exception:  # noqa: BLE001 - a broken settings file or repo must never break a chat's start
         pass
