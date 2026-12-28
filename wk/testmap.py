@@ -113,14 +113,20 @@ def plan(files: list[str], rows: list[dict]) -> dict:
 UNITTEST = ("python", "-m", "unittest")
 
 
+def _targets(command: str) -> list[str]:
+    """Explicit unittest targets in the map's simple module-list form."""
+    words = shlex.split(command)
+    if tuple(words[:3]) == UNITTEST and not any(w.startswith("-") or w == "discover" for w in words[3:]):
+        return words[3:]
+    return []
+
+
 def _merged(commands: list[str]) -> list[str]:
     """`python -m unittest a b` and `python -m unittest b c` become one `python -m unittest a b c`; others stay."""
     modules, rest = [], []
     for c in commands:
-        words = shlex.split(c)
-        if tuple(words[:3]) == UNITTEST and len(words) > 3 and not any(w.startswith("-") or w == "discover"
-                                                                         for w in words[3:]):
-            modules += [w for w in words[3:] if w not in modules]
+        if targets := _targets(c):
+            modules += [w for w in targets if w not in modules]
         else:
             rest.append(c)
     return ([" ".join(UNITTEST + tuple(modules))] if modules else []) + rest
@@ -180,8 +186,7 @@ def where(top: Path, local: bool = False, platform: str = sys.platform, which=sh
     if platform.startswith("linux"):
         return None, ""
     if local:
-        return None, ("nh test: running here (--local). Use this only for one quick test class. "
-                      "For faster module runs, omit --local to use Docker.")
+        return None, "nh test: running here (--local)"
     found = image_file(top)
     if not found:
         return None, (f"nh test: running here: this repo has no {DOCKERFILE} and isn't Node or Python (the kit's "
@@ -358,6 +363,8 @@ def run(cwd: Path, s: dict, dry: bool = False, timeout: float = 3600.0, modules:
     except DockerNeeded as exc:  # tests run only in Linux here: none run on this laptop
         return exc.code, f"nh test: {exc}"
     if why:
+        if local and any(len(_targets(c)) > 1 for c in p["commands"]) and image_file(top):
+            why += ". For faster tests, omit --local to use Docker unless these need this OS."
         print(why, flush=True)
     failed = []
     for c, there in [(c, image) for c in p["commands"]] + [(c, None) for c in p["laptop"]]:

@@ -375,7 +375,7 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("modules", nargs="*", help="run just these unittest modules (e.g. tests.test_work) instead")
     s.add_argument("--plan", action="store_true", help="only say what it would run")
     s.add_argument("--full", action="store_true", help="run the map's full-run row (the whole suite) instead")
-    s.add_argument("--local", action="store_true", help="skip Docker only for one quick test class")
+    s.add_argument("--local", action="store_true", help="skip Docker for one quick class or OS-only tests")
     sub.add_parser("update", help="Move to the newest nearly-headless release and reinstall the skills")
     sub.add_parser("doctor", help="Check settings, repos, skills and CI (exit 1 if anything is off)")
     sub.add_parser("version", help="Print the nearly-headless version")
