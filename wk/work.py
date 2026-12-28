@@ -29,7 +29,7 @@ from pathlib import Path
 from . import core, settings
 from .core import KitError
 from .turns import Refused  # exit 1: an expected no
-from .turns import ci_green, rows as turn_rows
+from .turns import ONLY_TEXT, ci_result, rows as turn_rows, tests_not_needed
 
 NL, TAB = chr(10), chr(9)
 
@@ -1078,7 +1078,7 @@ def _gh_prs(top: Path, wait: float = GH_WAIT) -> dict:
     seconds."""
     try:
         result = core.run(["gh", "pr", "list", "--state", "all", "--limit", "100", "--json",
-                           "number,state,isDraft,statusCheckRollup"], wait, cwd=str(top))
+                           "number,state,isDraft,statusCheckRollup,headRefOid,baseRefName"], wait, cwd=str(top))
     except OSError as exc:
         raise KitError(f"gh failed: {exc}") from exc
     if result.returncode:
@@ -1086,13 +1086,17 @@ def _gh_prs(top: Path, wait: float = GH_WAIT) -> dict:
     return {str(x["number"]): x for x in json.loads(result.stdout or "[]")}
 
 
-def _pr_state(pr: dict) -> str:
-    """draft / ready with its CI result, or merged / closed."""
+def _pr_state(pr: dict, top: Path) -> str:
+    """draft / ready with its CI result, or merged / closed. Whether it needs no tests is read from the commits
+    this laptop has (no fetch)."""
     if pr.get("state") in ("MERGED", "CLOSED"):
         return pr["state"].lower()
-    why = ci_green(pr.get("statusCheckRollup") or [])
-    ci = ("CI passed" if not why else "CI running" if "running" in why else "CI failed" if "failed" in why
-          else "no CI result")
+    rollup, head = pr.get("statusCheckRollup") or [], pr.get("headRefOid") or ""
+    why, proof = ci_result(rollup, False)
+    if why and head and ci_result(rollup, True)[1] == ONLY_TEXT:  # git is asked only when its answer matters
+        why, proof = ci_result(rollup, tests_not_needed(top, f"origin/{pr.get('baseRefName')}", head))
+    ci = (ONLY_TEXT if proof == ONLY_TEXT else "CI passed" if not why else "CI running" if "running" in why
+          else "CI failed" if "failed" in why else "no CI result")
     return ("draft" if pr.get("isDraft") else "ready") + ", " + ci
 
 
@@ -1124,8 +1128,8 @@ def _recall_list(s: dict, r: Repo, product: str, fields: dict, owner: str, prs: 
         last, n = latest(text), _pr_number(x["pr"])
         head = (f"- {x['id']} {x['state']}: {x['piece']}" + (f" · builder {x['chat']}" if x["chat"] else "")
                 + (f" · branch {x['branch']}" if x["branch"] else "")
-                + (f" · PR {n}" + ("" if known is None else f" ({_pr_state(known[n]) if n in known else 'unknown'})")
-                   if n else ""))
+                + (f" · PR {n}" + ("" if known is None else
+                                   f" ({_pr_state(known[n], r.top) if n in known else 'unknown'})") if n else ""))
         notes = [f"  latest: {_short(last)}"] if last else []
         notes += [f"  decided: {_short(t)}" for t in [t for t in _decisions(text, owner) if t != last][-2:]]
         pieces.append({"todo": x["state"] == "todo", "head": head, "notes": notes, "branch": x["branch"]})

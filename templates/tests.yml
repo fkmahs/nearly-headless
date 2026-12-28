@@ -1,14 +1,15 @@
 # nearly-headless CI template: copy to .github/workflows/tests.yml and replace the test step.
 # CI minutes are a capped budget: PRs and pushes to main only, drafts skipped, superseded runs cancelled,
 # a time cap, and recording work (.work/) never runs CI. `nh doctor` checks every repo against these rules.
+# Markdown-only changes are skipped too: drop "**.md" if your tests read markdown or a branch rule requires this check.
 name: tests
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    paths-ignore: [".work/**"]
+    paths-ignore: [".work/**", "**.md"]
   push:
     branches: [main]
-    paths-ignore: [".work/**"]
+    paths-ignore: [".work/**", "**.md"]
 permissions:
   contents: read
 concurrency:

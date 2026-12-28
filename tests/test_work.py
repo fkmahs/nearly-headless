@@ -723,6 +723,16 @@ class Work(unittest.TestCase):
             self.assertNotIn("Login page", out)  # another supervisor's list
         self.assertEqual(self.recall({"session_id": "local_aaaa1111-2222", "agent_id": "a1"})[1], "")  # a builder
 
+    def test_a_prs_state_says_when_no_tests_ran_because_only_instructions_changed(self):
+        pr = {"state": "OPEN", "isDraft": False, "statusCheckRollup": [], "headRefOid": "a" * 40, "baseRefName": "main"}
+        with mock.patch.object(work, "tests_not_needed", return_value=True) as asked:
+            self.assertEqual(work._pr_state(pr, self.tmp), f"ready, {work.ONLY_TEXT}")
+            asked.assert_called_once_with(self.tmp, "origin/main", "a" * 40)
+            failed = [{"__typename": "CheckRun", "status": "COMPLETED", "conclusion": "FAILURE", "workflowName": "tests"}]
+            self.assertEqual(work._pr_state(pr | {"statusCheckRollup": failed}, self.tmp), "ready, CI failed")
+        with mock.patch.object(work, "tests_not_needed", return_value=False):
+            self.assertEqual(work._pr_state(pr, self.tmp), "ready, no CI result")
+
     def test_recall_at_start_shows_builders_prs_decisions_and_turns_most_important_first(self):
         sid = "local_bbbb2222-3333"
         self.wk("product", "set", "acme", "reports", "--supervisor", f"claude://claude.ai/epitaxy/{sid}")
