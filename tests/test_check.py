@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ["NH_AUTO_UPDATE"] = "0"
 
 from wk import check, cli, core, dashboard, settings, work  # noqa: E402
+from tests.test_work import NOTE  # noqa: E402
 
 TODAY = date.today().isoformat()
 
@@ -62,9 +63,9 @@ class Check(unittest.TestCase):
     def tearDown(self):
         check._gh, dashboard._gh = self.real_gh
 
-    def brief(self, text="The export takes seconds.\n\nDone: the report downloads in under 5 seconds.\n"):
+    def brief(self, text=NOTE):
         path = self.tmp / "brief.md"
-        path.write_text("# P1 · Faster month end export\n\n" + text, encoding="utf-8")
+        path.write_text(text, encoding="utf-8")
         return path
 
     def wk(self, *argv):
@@ -85,6 +86,39 @@ class Check(unittest.TestCase):
 
     def kinds(self, found):
         return sorted((p["item"], p["kind"]) for p in found)
+
+    def test_note_shape(self):
+        self.assertEqual(check.note_shape(NOTE), [])
+        dated = NOTE.replace("Don't", "Don’t").replace("·", "-").replace("Decided:** none", "Decided:**\n- 2026-01-01: agreed")
+        self.assertEqual(work.latest(dated), "waiting")
+        updates = dated + "- 2026-01-02: earlier\n" * 4 + "- 2026-01-03: latest\n"
+        self.assertEqual(work.latest(updates), "waiting · Update: 2026-01-03: latest")
+        self.assertEqual(check.note_shape(updates, active=True), [])
+        for text, reason in [
+            (NOTE.replace("**Goal:**", ""), "missing Goal"),
+            (NOTE + "**Now:** again", "repeated Now"),
+            (NOTE.replace("start", "\n- 2026-01-01: update"), "empty Next"),
+            (NOTE.replace("Now", "Temp").replace("Where", "Now").replace("Temp", "Where"), "put Where before Now"),
+            (NOTE + "word " * 350, "350 maximum"),
+        ]:
+            with self.subTest(reason=reason):
+                self.assertIn(reason, ", ".join(check.note_shape(text)))
+
+    def test_only_start_and_rewrite_require_a_handoff(self):
+        path = self.app / ".work/reports/notes/P1.md"
+        path.write_text("Old brief", encoding="utf-8")
+        self.assertEqual(self.found(), [])
+        for action, args in [("set", ["--state", "building"]), ("note", ["--file", str(path)])]:
+            code, out = self.wk("piece", action, "acme", "reports", "P1", *args)
+            self.assertEqual(code, 2)
+            self.assertIn("missing Goal", out)
+            self.assertIn("**Next:**", out)
+        self.rows(state="building", chat="agent:a")
+        self.assertEqual(self.wk("piece", "set", "acme", "reports", "P1", "--pr", "7")[0], 0)
+        path.write_text(NOTE + f"- {TODAY}: update\n" * 5, encoding="utf-8")
+        self.assertFalse(any(p["kind"] == "note" for p in self.found()))
+        self.assertEqual(self.wk("piece", "note", "acme", "reports", "P1", "--add", "update")[0], 0)
+        self.assertTrue(any("fold" in p["what"] for p in self.found()))
 
     def test_a_clean_list_has_no_problems_and_exits_0(self):
         self.assertEqual(self.found(), [])
@@ -135,7 +169,7 @@ class Check(unittest.TestCase):
         self.assertEqual([(p["item"], p["what"]) for p in self.found()], [("P1", "has no note")])
         note.write_text("# P1 · x\n\n- 2026-10-01: started\n" + "z" * 9000 + "\n", encoding="utf-8")
         whats = [p["what"] for p in self.found()]
-        self.assertIn("note has no brief before its first dated line", whats)
+        self.assertIn("note: not in the note shape", whats)
         self.assertTrue(any(w.startswith("note is 8 KB") or w.startswith("note is 9 KB") for w in whats), whats)
 
     def test_pieces_against_github(self):
@@ -682,7 +716,7 @@ class Check(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("the detail belongs in the PR or a finding", out)
         self.assertEqual(note.read_text(encoding="utf-8"), before)
-        long = self.brief("The export.\n\n- 2026-10-04: " + "y" * 700 + "\n" + "z" * 601 + "\n")
+        long = self.brief(NOTE + "- 2026-10-04: " + "y" * 700 + "\n" + "z" * 601 + "\n")
         code, out = self.wk("piece", "note", "acme", "reports", "P1", "--file", str(long))
         self.assertEqual(code, 2)
         self.assertIn("2 line(s) of that note are over 600 characters", out)
