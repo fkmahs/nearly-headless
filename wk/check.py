@@ -618,8 +618,8 @@ def _pieces(name: str, product: str, r: work.Repo, facts: dict, today: date) -> 
                     f"before asking the owner, its builder takes {into}, re-runs its tests (and sandbox "
                     f"screenshots, where the repo has them) and posts a new Ready comment; nh gate fresh --pr {n} "
                     "refuses the merge until then")
-        if st == "building" and not x["chat"].startswith("agent:"):
-            add("state", pid, "is building but records no builder agent", f"{set_} {pid} --chat agent:<its name>")
+        if st == "building" and not x["chat"].startswith(("agent:", "t3:")):
+            add("state", pid, "is building but records no builder agent", f"{set_} {pid} --chat t3:<taskId> or --chat agent:<name>")
         # name
         why = name_problems(x["piece"])
         if why:

@@ -126,6 +126,11 @@ class Check(unittest.TestCase):
         self.assertEqual((code, out.strip()), (0, "No problems found"))
         self.assertEqual(self.wk("--json", "check")[1].strip(), "[]")
 
+    def test_a_t3_task_records_a_builder(self):
+        code, out = self.wk("piece", "set", "acme", "reports", "P1", "--state", "building", "--chat", "t3:task-123")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.found(), [])
+
     def test_states_names_and_notes_against_the_rules(self):
         self.rows(state="building", chat="agent:abc", piece="Export (was ABC-123) in export_job.py now runs much much faster")
         note = self.app / ".work" / "reports" / "notes" / "P1.md"
