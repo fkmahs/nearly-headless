@@ -185,19 +185,6 @@ def parser() -> argparse.ArgumentParser:
     where(s)
     s.add_argument("text", nargs="?", help="add: the order; drop: its number")
 
-    s = sub.add_parser("channels", help="A client's channels file for the routing run (show; move a channel's "
-                                        "last-checked time)",
-                       description="Prints .work/communication_channels.md, starting it from the kit's template if "
-                                   "missing and saving any hand edits, then each channel's last-checked time on this "
-                                   "laptop and the time to read it from (that time less a short overlap). Otherwise "
-                                   "it writes nothing. --checked with --at moves one channel's last-checked time: "
-                                   "this laptop's own state in the repo's Git folder, never committed; never "
-                                   "backwards, never into the future, never while the template's examples are there.")
-    s.add_argument("repo", help="the repo's name in this laptop's settings")
-    s.add_argument("--checked", default="", help="the channel read in full, by its heading in the file")
-    s.add_argument("--at", default="", help="with --checked: when its read started, e.g. 2026-11-04T10:30+05:00 "
-                                            "(no zone: local time)")
-
     s = sub.add_parser("login", help="Sign-in with no agent: open a client's saved sign-in address in Chrome, save "
                                      "or remove one, or install a sign-in userscript ([<repo> [<site>]], save, remove, "
                                      "install [celigo])",
@@ -215,21 +202,6 @@ def parser() -> argparse.ArgumentParser:
                                             "install [celigo], or an older [netsuite.logins] name")
     s.add_argument("--profile", default="", help="save: the client's Chrome profile folder, e.g. \"Profile 2\" "
                                                  "(needed the first time for each client)")
-
-    s = sub.add_parser("inbox", help="Messages routed to a list, each a link and one line (add, list, done, check)",
-                       description="add: file a message for the list's supervisor; refused (exit 1) when its link "
-                                   "is already filed in the repo. done: the supervisor handled it, so it is removed. "
-                                   "check: exit 0 when a link is new, 1 when it is filed (in any inbox, or in any "
-                                   "commit to .work/).")
-    s.add_argument("action", choices=["add", "list", "done", "check"])
-    s.add_argument("repo", help="the repo's name in this laptop's settings")
-    s.add_argument("product", nargs="?", help="the list (not needed for check)")
-    s.add_argument("text", nargs="*", help="add: one line about the message (never its text); done: the entry's id (I2)")
-    s.add_argument("--link", default="", help="add, check: the link that opens the message")
-    s.add_argument("--channel", default="", help="add: the channel it came from, by its heading in the channels file")
-    s.add_argument("--when", default="", help="add: when it was sent")
-    s.add_argument("--piece", default="", help="add: the open piece it is likely about (P3)")
-    s.add_argument("--how", default="", help="done: how it was handled (FYI, note on P3, new piece P9, draft Q4)")
 
     sub.add_parser("status", help="Every repo's open pieces and questions, computed from their .work/ folders")
 
@@ -286,7 +258,7 @@ def parser() -> argparse.ArgumentParser:
                                   "compacted or cleared (run by a Claude hook)",
                    description="Prints the list(s) this chat supervises: questions for the owner, open pieces with "
                                "builder, branch, PR state and CI, their newest note line and the owner's decisions, "
-                               "turns held, inbox, standing orders, within about 4,000 characters. Claude Code runs it "
+                               "turns held, standing orders, within about 4,000 characters. Claude Code runs it "
                                "when a chat starts, resumes, is compacted or cleared, and passes the session as JSON "
                                "on stdin; the chat is matched to the list whose "
                                "supervisor link names it. Elsewhere it prints one line or nothing. Always exits 0.")
@@ -519,22 +491,6 @@ def _order(args, s):
     return lines, "\n".join(f"{n}. {t}" for n, t in enumerate(lines, 1)) or "No standing orders"
 
 
-def _channels(args, s):
-    """Every run prints the same head, written or not; the file follows unless the run only moved a time."""
-    from . import work
-    result = work.channels(work.Repo(s, args.repo), args.checked, args.at)
-    head = [result["channels"], f"now: {result['now']}"]
-    if result["template"]:
-        head.append("NOT FILLED IN: still the template's example channels; no routing run reads them until the "
-                    "owner's replace them")
-    head += [f"{x['channel']}: last checked {x['last_checked']}, read from {x['read_from']}" for x in result["list"]]
-    if "push" in result:  # it wrote: say whether it reached GitHub
-        head.append(f"saved: {result['push']}")
-    if "moved" in result:
-        return result, "\n".join(head + [f"moved: {k} {v}" for k, v in result["moved"].items()])
-    return result, "\n".join(head) + f"\n\n{result['text']}"
-
-
 SIGNIN_SCRIPT = "https://raw.githubusercontent.com/fkmahs/nearly-headless/main/toolkits/netsuite/signin.user.js"
 
 
@@ -702,28 +658,6 @@ def _login(args, s, where: Path):
         raise KitError(f"[netsuite.logins] {first} is not an https address on netsuite.com; nothing opened")
     open_in_chrome(url, profile)
     return {"opened": url}, f"Opened {first} in Chrome: {url}"
-
-
-def _inbox(args, s):
-    from . import turns, work
-    r, text = work.Repo(s, args.repo), " ".join(args.text)
-    if args.action == "check":
-        where = work.filed(r, args.link)
-        if where:
-            raise turns.Refused(f"Already filed ({where}): {work._clean(args.link)}")
-        return {"link": work._clean(args.link), "filed": ""}, "new"
-    if not args.product:
-        raise KitError(f"nh inbox {args.action} needs the list: nh inbox {args.action} <repo> <list>")
-    if args.action == "add":
-        return work.inbox_add(r, args.product, text, args.link, args.channel, args.when, args.piece)
-    if args.action == "done":
-        if len(args.text) != 1:
-            raise KitError("nh inbox done needs the entry's id: nh inbox done <repo> <list> I2 --how \"...\"")
-        return work.inbox_done(r, args.product, args.text[0], args.how)
-    items = work.inbox(r, args.product)
-    return items, "\n".join(f"{x['id']}  {x['line']}  ({x.get('channel', '')}"
-                             + (f", {x['when']}" if x.get("when") else "") + (f", about {x['piece']}" if x.get("piece") else "")
-                             + f")\n    {x.get('link', '')}" for x in items) or "Inbox empty"
 
 
 def _status(s):
@@ -1060,9 +994,9 @@ def main(argv: list[str] | None = None) -> int:
         result = (_turn(args, cwd, s) if c == "turn" else _gate(args, cwd, s) if c == "gate"
                   else _product(args, s) if c == "product" else _piece(args, s) if c == "piece"
                   else _question(args, s) if c == "question" else _order(args, s) if c == "order"
-                  else _channels(args, s) if c == "channels" else _browser(args, s) if c == "browser"
+                  else _browser(args, s) if c == "browser"
                   else _login(args, s, where) if c == "login"
-                  else _inbox(args, s) if c == "inbox" else _status(s) if c == "status" else _hours(args, s, cwd))
+                  else _status(s) if c == "status" else _hours(args, s, cwd))
         if isinstance(result, tuple):  # (data, text): text unless --json
             data, text = result
             print(json.dumps(data, indent=2, ensure_ascii=False) if args.json else text)

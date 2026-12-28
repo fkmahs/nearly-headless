@@ -378,7 +378,6 @@ class Upkeep(unittest.TestCase):
         work.add_piece(r, "reports", "Aged debt view")
         work.ask(r, "reports", "Ship before month end?", options="A (recommended): ship; undo: revert | B: wait",
                  recommended="yes", piece="P1")
-        work.inbox_add(r, "reports", "Client asks about totals", "https://mail.example.org/m/1", "Mail")
         with mock.patch.dict(os.environ, {"PATH": str(KIT / "bin") + os.pathsep + os.environ.get("PATH", "")}):
             self.assertTrue(all(f["ok"] for f in upkeep.doctor(s, self.settings) if "gh" not in f["check"]))
         view = dashboard.overview(s)
@@ -397,8 +396,6 @@ class Upkeep(unittest.TestCase):
         self.assertEqual(data["repos"][0]["products"][0]["questions"][0]["options"],  # the decision card's options
                          "A (recommended): ship; undo: revert | B: wait")
         self.assertIn("openAsk", page)  # and a question's pop-up shows them
-        self.assertEqual(data["repos"][0]["products"][0]["inbox"], 1)  # each list's unread inbox count
-        self.assertIn('in its inbox, unread', page)
         self.assertIn("listNode(l, true)", page)  # every supervisor opens expanded, its pieces in a table
         product = data["repos"][0]["products"][0]
         self.assertEqual([f["line"] for f in product["fixes"]], product["problems"])  # nh check's findings, in parts

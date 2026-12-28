@@ -225,7 +225,7 @@ const prsOf = {};
 D.repos.forEach(r => (r.prs || []).forEach(p => { prsOf[`${r.name}#${p.number}`] = p; }));
 D.repos.forEach(r => (r.products || []).forEach(p => {
   const l = {repo: r.name, client: r.client || r.name, slug: p.product, name: p.title || pretty(p.product), sup: p.supervisor,
-             open: p.open || [], questions: p.questions || [], inbox: p.inbox || 0, loose: [], queue: (p.queue || {}).items || [],
+             open: p.open || [], questions: p.questions || [], loose: [], queue: (p.queue || {}).items || [],
              found: [...(p.fixes || (p.problems || []).map(line => ({what: line, fix: "", item: ""}))),
                      ...(r.fixes || []).filter(f => f.owner && f.owner === p.product)]};
   l.fixes = l.found.filter(f => !quiet(f)); l.notes = l.found.filter(quiet);
@@ -235,7 +235,7 @@ D.repos.forEach(r => (r.products || []).forEach(p => {
     const n = prOf(q), x = l.open.find(x => (q.piece && q.piece === x.id) || (n && prNum(x.pr) === n));
     if (x) { x.qs.push(q); q.about = x; } else l.loose.push(q); });
   l.found.forEach(f => { f.about = l.open.find(x => x.id === f.item); f.ask = l.questions.find(q => q.id && q.id === f.item); });
-  if (l.open.length || l.questions.length || l.inbox || l.sup || l.found.length) lists.push(l);
+  if (l.open.length || l.questions.length || l.sup || l.found.length) lists.push(l);
 }));
 const repos = D.repos.filter(r => !r.error).map(r => {
   const sups = lists.filter(l => l.repo === r.name && l.sup), parked = lists.filter(l => l.repo === r.name && !l.sup);
@@ -356,7 +356,6 @@ const listNode = (l, open) => { const b = l.open.filter(x => x.state === "buildi
   return `<li class="${open ? "open" : "closed"}" id="${esc(listId(l))}"><div class="node"><button class="toggle">${chev}<span class="dot ${l.sup ? "d-sup" : "d-park"}"></span><span class="label">${esc(l.name)}</span></button>` +
     (b ? `<span class="sub">${plural(b, "builder")} active</span>` : "") +
     (l.queue.length ? `<span class="sub">${plural(l.queue.length, "piece")} queued, ${l.queue.filter(i => i.start).length} starting next</span>` : "") +
-    (l.inbox ? `<span class="sub inbox">${plural(l.inbox, "message")} in its inbox, unread</span>` : "") +  // routed to the supervisor, not yet handled
     (l.sup ? link(l.sup, "open supervisor", "sub") : "") + `</div>` +
     `<ul>${body || `<li><div class="node sub">Nothing open.</div></li>`}</ul></li>`; };
 document.getElementById("tree").innerHTML = `<ul><li class="root open"><div class="node"><span class="label">Your work</span></div><ul>` +
@@ -564,7 +563,7 @@ document.getElementById("k-body").innerHTML = `<p style="margin:0 0 6px">Version
   // wide: a map; parts this page has no place for are still in the lists below
   const w = 150, h = 84, gap = 5, X = i => 16 + 186 * i;
   const at = {you: [X(0), 168], supervisor: [X(1), 168], queue: [X(2), 168], builder: [X(3), 168], pr: [X(4), 168], reviewer: [X(5), 168], release: [X(6), 168],
-              hooks: [X(0), 20], routing: [X(1), 20], pm: [X(2), 20], cc: [X(0), 316], check: [X(1), 316], lists: [X(2), 316], refresh: [X(4), 316]};
+              hooks: [X(0), 20], pm: [X(2), 20], cc: [X(0), 316], check: [X(1), 316], lists: [X(2), 316], refresh: [X(4), 316]};
   const W = X(6) + w + 16, H = 416, shown = Object.keys(P).filter(id => at[id]);
   const edge = (a, b) => {  // from box a's edge to box b's edge, along the line between their centres
     const c = k => [at[k][0] + w / 2, at[k][1] + h / 2], [ax, ay] = c(a), [bx, by] = c(b), dx = bx - ax, dy = by - ay;
