@@ -5,10 +5,21 @@ For every chat doing browser or desktop work. Handoffs need T3 Code; elsewhere, 
 Do the step yourself if it is your app's below; otherwise hand it off. Never delegate what queries, scripts or APIs can answer.
 
 - Requested public or local browsing without sign-in: T3 preview in either app.
-- Signed-in sites: Claude in Chrome, never computer use. Codex delegates to Claude.
+- Signed-in sites: Claude in Chrome, never computer use except for [blocking pop-ups](#blocking-pop-ups). Codex delegates to Claude.
 - Desktop apps: Codex computer use. Claude delegates to Codex.
 
 Use T3 `delegate_task` on the same laptop with the other provider. Give exact steps, site or app, mapped browser and account label, if any, prohibitions and expected result. Tell the child to follow this file, do only that step itself, never delegate it on, then report back and stop. Quote the owner's approval for any write, send or delete; without one, the child only reads. Sign-in follows the steps below. Never widen permissions or include passwords or codes. If unavailable or unsuccessful, report why and stop without workarounds.
+
+## Blocking pop-ups
+
+If Claude in Chrome reports an open alert, confirm or prompt, or the page stops responding and a pop-up is likely, Claude hands only the pop-up to Codex computer use without asking the owner. Name the browser window and tab, the expected text and the button to press. If you don't know the text, ask Codex only to read it and report the text and buttons; then decide and hand off again.
+
+- For any write, including a deletion, send, submission or payment, or loss of unsaved work, quote the owner's approval for that action in the handoff. Without it, press nothing and ask for it.
+- Never hand off passwords, codes, sign-in, CAPTCHAs or browser, system or app permission prompts.
+- Codex reads the text and presses only the named button, only if the text fits Claude's description and needs no approval the handoff lacks. Otherwise press nothing and let Claude decide. Report the exact text and what you pressed, if anything, then stop.
+- Claude checks the page and continues in the same tab.
+
+At “Leave site?” Claude's navigation stops on its own. No handoff. Never force navigation without the owner's approval.
 
 ## Claude in Chrome
 
