@@ -1,6 +1,9 @@
 # Celigo toolkit
 
-Optional. For a laptop that signs in to Celigo's integrator.io with an email and password. A repo uses this toolkit when its AGENTS.md says so.
+Optional. A repo uses this toolkit when its AGENTS.md says so.
+
+- **Changing a flow:** [changing-flows.md](changing-flows.md) sets the minimum standard for any change to a Celigo flow.
+- **Signing in:** for a laptop that signs in to Celigo's integrator.io with an email and password (below).
 
 | | |
 |---|---|
