@@ -800,7 +800,7 @@ def claude_checks(found: list[dict], present: bool) -> list[dict]:
 
 
 def docker_check(platform: str = sys.platform, which=shutil.which, run=None) -> list[dict]:
-    """Off Linux, builders' tests run only in Docker's Linux container: missing or stopped Docker is a failure, with
+    """Off Linux, nh test runs its checks only in Docker's Linux container: missing or stopped Docker is a failure, with
     the fix. Linux needs no Docker for that."""
     from . import testmap
     if platform.startswith("linux"):
@@ -810,7 +810,7 @@ def docker_check(platform: str = sys.platform, which=shutil.which, run=None) -> 
         return [{"ok": True, "check": "Docker running: nh test runs in Linux"}]
     fix = f"{testmap.install_line(platform)}, then open it" if state == "isn't installed" else \
         "start Docker Desktop, and turn on its 'Start Docker Desktop when you sign in'"
-    return [{"ok": False, "check": f"Docker {state}: builders' tests can't run (fix: {fix})"}]
+    return [{"ok": False, "check": f"Docker {state}: nh test can't run (fix: {fix})"}]
 
 
 def ran_from(s: dict, env: dict = os.environ) -> str:

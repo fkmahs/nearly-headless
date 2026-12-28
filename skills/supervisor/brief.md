@@ -9,7 +9,7 @@ The brief, sized to the piece:
 - **acceptance**: what done looks like;
 - **how to verify**;
 - **forbidden**;
-- **what to report**: the PR, its head sha and CI's result on it, and the map's checks it ran locally with their result (tests as below);
+- **what to report**: the PR, its head sha and CI's result on it, and the nearest tests it ran locally with their result (tests as below);
 - to load every deferred tool it needs in one `ToolSearch` call (`select:A,B,C`), naming them where you know them;
 - a **scratch folder of its own**, named after its piece (builders that share one overwrite each other's files);
 - for an investigation, a **stop point** sized to the question (e.g. "after 30 tool calls, or once the cause is found"): there it returns a partial finding with what's left.
@@ -23,9 +23,9 @@ Any agent starts at tens of thousands of tokens, and a builder adds a worktree, 
 
 ## Tests in a brief, a review or a message
 A local full run takes most of an hour where CI takes minutes, so never ask for one:
-- a brief asks for the map's checks for what the builder changed (`nh test` runs them), then CI on the ready PR as the full proof. Never ask for test counts "before, after, new" or a baseline run: they push a full run;
-- a reviewer runs no tests: CI's result on the sha and the builder's `Ready @ <sha>` comment are the proof. Told to check a fix, it may run that fix's mapped checks;
-- a refresh or review-fix message says "re-run the mapped checks", never "run all the tests";
+- a brief asks for the nearest tests for what the builder changed, run with what is already installed (no app install or container for a check CI covers), then CI on the ready PR as the full proof. Never ask for test counts "before, after, new" or a baseline run: they push a full run;
+- a reviewer runs no tests: CI's result on the sha and the builder's `Ready @ <sha>` comment are the proof. Told to check a fix, it may run that fix's nearest tests;
+- a refresh or review-fix message says "re-run the nearest tests", never "run all the tests";
 - the only local full run is the map's full-run row (a change to what CI runs) or CI that can't run (`merge.md`).
 
 ## Reading what comes back

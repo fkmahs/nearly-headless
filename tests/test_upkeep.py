@@ -48,7 +48,7 @@ def sh(cwd, *args):
 
 
 class DockerCheck(unittest.TestCase):
-    """nh doctor's Docker line: off Linux, builders' tests need it, so missing or stopped is a failure with the fix."""
+    """nh doctor's Docker line: off Linux, nh test needs it, so missing or stopped is a failure with the fix."""
     def check(self, installed=True, running=True, platform="win32"):
         info = lambda argv, timeout=0: subprocess.CompletedProcess(argv, 0 if running else 1, "", "")  # noqa: E731
         return upkeep.docker_check(platform, lambda name: "docker" if installed else None, info)

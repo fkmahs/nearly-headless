@@ -16,6 +16,15 @@ os.environ["NH_AUTO_UPDATE"] = "0"  # tests never reach GitHub; the daily check 
 from wk import cli, core, turns  # noqa: E402
 
 
+SKIPS_MD = 'on:\n  pull_request:\n    paths-ignore: [".work/**", "**.md"]\n'  # a workflow that skips markdown-only PRs
+
+
+def workflow(repo: Path, text: str, name: str = "tests.yml") -> None:
+    path = repo / ".github" / "workflows" / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
 def sh(cwd, *args):
     subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True)
 
@@ -492,6 +501,139 @@ class Turns(unittest.TestCase):
         code, out = gate(approved[:7])
         self.assertEqual(code, 1)
         self.assertIn("changes the merge by hand", out)
+
+    def test_only_markdown_counts_as_instructions_and_anything_unknown_does_not(self):
+        def change(**files):
+            sh(self.a, "reset", "-q", "--hard", "origin/main")
+            for name, text in files.items():
+                path = self.a / name.replace("__", "/").replace("_", ".")
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+            sh(self.a, "add", "-A")
+            sh(self.a, "commit", "-q", "--allow-empty", "-m", "change")
+            return core.git(self.a, "rev-parse", "HEAD")
+        only = lambda head: turns.only_instructions(self.app, "origin/main", head)  # noqa: E731
+        self.assertTrue(only(change(README_md="new\n", skills__x__SKILL_md="do\n", **{"r\u00e9sum\u00e9_md": "x\n"})))
+        self.assertTrue(only(change(**{f"d{i}_md": "x\n" for i in range(130)})))
+        many = {f"d{i}_md": "x\n" for i in range(130)}
+        self.assertFalse(only(change(**many, z_py="x\n")))  # past the first 100 files too
+        for other in ("skills__x__run_sh", "skills__x__s_json", "s_toml", "_github__workflows__t_yml", "x_txt", "md"):
+            self.assertFalse(only(change(README_md="new\n", **{other: "x\n"})), other)
+        self.assertFalse(only(change()))  # nothing changed
+        self.assertFalse(only("0" * 40))  # git doesn't know the commit
+        self.assertFalse(turns.only_instructions(self.app, "origin/none", change(README_md="new\n")))
+        # code renamed to .md, and a .md that is executable, are ordinary changes
+        change(tool_py="print(1)\n" * 20)
+        sh(self.a, "push", "-q", "origin", "HEAD:main")
+        sh(self.app, "fetch", "-q", "origin")
+        sh(self.a, "mv", "tool.py", "tool.md")
+        sh(self.a, "commit", "-q", "-m", "rename")
+        self.assertFalse(only(core.git(self.a, "rev-parse", "HEAD")))
+        change(README_md="new\n")
+        sh(self.a, "update-index", "--chmod=+x", "README.md")
+        sh(self.a, "commit", "-q", "-m", "executable")
+        self.assertFalse(only(core.git(self.a, "rev-parse", "HEAD")))
+
+    def test_no_test_run_is_accepted_only_for_instructions_and_only_when_nothing_else_is_wrong(self):
+        def run(conclusion, workflow="tests", status="COMPLETED"):
+            return {"__typename": "CheckRun", "status": status, "conclusion": conclusion, "workflowName": workflow}
+        no_tests = [[], [run("SUCCESS", "deploy")], [run("SUCCESS", "")]]
+        for rollup in no_tests:
+            self.assertEqual(turns.ci_result(rollup, True), ("", turns.ONLY_TEXT))
+            self.assertEqual(turns.ci_result(rollup, False), (turns.NO_TESTS, ""))
+        self.assertEqual(turns.ci_result([run("SUCCESS")], True), ("", "CI green"))  # tests that ran are said to
+        for bad in ("FAILURE", "CANCELLED", "STALE", "TIMED_OUT"):
+            for workflow in ("tests", "deploy"):
+                self.assertIn("a check on it failed", turns.ci_result([run(bad, workflow)], True)[0])
+        for running in (run("", status="IN_PROGRESS"), run("", "deploy", "QUEUED"), {"state": "PENDING"}):
+            self.assertIn("still running", turns.ci_result([running], True)[0])
+        self.assertEqual(turns.ci_result([run("SKIPPED")], True)[0], turns.NO_TESTS)  # a draft's skip: tests do apply
+
+    def test_an_instructions_only_pr_refreshes_and_carries_its_yes_with_no_test_run(self):
+        def commit(where, name, text, push):
+            (where / name).write_text(text, encoding="utf-8")
+            sh(where, "add", "-A")
+            sh(where, "commit", "-q", "-m", f"change {name}")
+            sh(where, "push", "-q", "origin", push)
+            return core.git(where, "rev-parse", "HEAD")
+
+        posted, polls, late = [], [], []
+        pr = {"state": "OPEN", "headRefName": "feat-a", "baseRefName": "main", "statusCheckRollup": [],
+              "url": "https://github.com/acme/app/pull/7"}
+
+        def gh(cwd, *args):
+            if args[:2] == ("pr", "comment"):
+                posted.append(args[-1])
+                return ""
+            pr["headRefOid"] = core.git(self.origin, "rev-parse", "feat-a")
+            if args[-1] == "headRefOid,statusCheckRollup":
+                polls.append(self.now)
+                return json.dumps(pr | {"statusCheckRollup": late if len(polls) > 3 else []})
+            return json.dumps(pr | {"comments": [ready(pr["headRefOid"])]})
+        turns._gh = gh
+        self.addCleanup(setattr, turns, "_sleep", turns._sleep)
+        turns._sleep = lambda secs: setattr(self, "now", self.now + secs)
+        workflow(self.app, SKIPS_MD)
+        commit(self.app, "code.py", "main\n", "main")
+        sh(self.a, "merge", "-q", "origin/main")
+        approved = commit(self.a, "guide.md", "do this\n", "feat-a")
+        commit(self.app, "code.py", "main moved\n", "main")
+        code, out = self.wk(self.app, "refresh", "--pr", "7")
+        self.assertEqual(code, 0, out)
+        self.assertGreaterEqual(polls[-1] - polls[0], turns.QUEUE_WAIT)  # GitHub had time to queue a run
+        self.assertIn(turns.ONLY_TEXT, posted[0])
+        self.assertNotIn("CI green", posted[0])
+        code, out = self.wk(self.app, "gate", "fresh", "--pr", "7", "--sha", approved)
+        self.assertEqual(code, 0, out)
+        self.assertIn(turns.ONLY_TEXT, out)
+        # a run that queues late is waited for, and its failure refuses
+        polls.clear()
+        late.append({"__typename": "CheckRun", "status": "COMPLETED", "conclusion": "FAILURE", "workflowName": "tests"})
+        commit(self.app, "code.py", "main moved again\n", "main")
+        code, out = self.wk(self.app, "refresh", "--pr", "7")
+        self.assertEqual(code, 1)
+        self.assertIn("a check on it failed", out)
+        self.assertEqual(len(posted), 1)
+        # main's CI now tests markdown: no test run is no longer enough, for refresh or for a carried-over yes
+        late.clear()
+        workflow(self.app, "on: pull_request\n")
+        commit(self.app, "code.py", "main once more\n", "main")
+        code, out = self.wk(self.app, "refresh", "--pr", "7")
+        self.assertEqual(code, 1)
+        self.assertIn("CI did not finish", out)
+        self.assertEqual(len(posted), 1)
+        code, out = self.wk(self.app, "gate", "fresh", "--pr", "7", "--sha", approved)
+        self.assertEqual(code, 1)
+        self.assertIn(turns.NO_TESTS, out)
+
+    def test_no_test_run_is_enough_only_where_every_workflow_that_tests_prs_skips_markdown(self):
+        def skips(**files):
+            sh(self.a, "reset", "-q", "--hard", "origin/main")
+            for name, text in files.items():
+                workflow(self.a, text, name + ".yml")
+            sh(self.a, "add", "-A")
+            sh(self.a, "commit", "-q", "--allow-empty", "-m", "ci")
+            return turns.ci_skips_markdown(self.app, core.git(self.a, "rev-parse", "HEAD"))
+        kit = Path(__file__).resolve().parents[1]
+        template = (kit / "templates" / "tests.yml").read_text(encoding="utf-8")
+        self.assertTrue(skips(tests=template))
+        self.assertFalse(skips(tests=(kit / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8")))
+        self.assertTrue(skips(tests='"on":\n  pull_request:\n    paths-ignore:\n    - docs/**  # why\n    - \'**/*.md\'\n'))
+        self.assertTrue(skips(tests=template, deploy="name: deploy\non: push\n",  # not tests, or never on a PR
+                              nightly="on:\n  workflow_dispatch:\n", main="on:\n  push:\n    branches: [main]\n"))
+        self.assertFalse(skips())  # no workflows: nothing says a PR like this needs no tests
+        self.assertFalse(skips(main="on:\n  push:\n    branches: [main]\n"))  # none tests PRs
+        for other in ("on: pull_request\n", "on: [push, pull_request]\n", "on:\n- pull_request\n", "on: push\n",
+                      "on:\n  pull_request:\n", "on:\n  push:\n    branches: ['**']\n",
+                      'on:\n  pull_request:\n    paths-ignore: ["*.md", "docs/**.md"]\n',  # not every .md
+                      'on:\n  pull_request:\n    # paths-ignore: ["**.md"]\n    types: [opened]\n',
+                      SKIPS_MD + "  push:\n",
+                      # can't be read for sure
+                      "", "jobs: {}\n", "on: {pull_request: {paths-ignore: ['**.md']}}\n", SKIPS_MD * 2,
+                      "on:\n  pull_request: *filter\n", "on:\n  pull_request:\n    paths-ignore: *md\n",
+                      'on:\n  pull_request:\n    paths-ignore: [\n      "**.md"]\n', "on:\n\tpull_request:\n"):
+            self.assertFalse(skips(tests=template, other=other), other)
+        self.assertFalse(turns.ci_skips_markdown(self.app, "0" * 40))
 
     def test_no_owner_means_no_approval(self):
         turns._gh = lambda cwd, *args: self.fail("gh must not be asked when nobody can approve")
