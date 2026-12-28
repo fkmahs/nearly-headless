@@ -207,7 +207,7 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt
 const clean = s => String(s || "").replace(/\s*\(was [A-Z]+-\d+\)\s*$/, "");
 const pretty = slug => slug.replace(/-/g, " ").replace(/^./, c => c.toUpperCase());
 const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
-const safe = href => /^(https?:\/\/|claude:\/\/|file:\/\/\/|\/)/i.test(String(href || ""));  // never javascript: or other schemes
+const safe = href => /^(https?:\/\/|claude:\/\/|t3-thread:\/\/|file:\/\/\/|\/)/i.test(String(href || ""));  // never javascript: or other schemes
 const link = (href, label, cls = "") => safe(href) ? `<a class="${cls}" href="${esc(href)}">${esc(label)}</a>` : "";
 const today = new Date(String(D.at).slice(0, 10) + "T00:00:00");
 const days = d => { const t = new Date(String(d || "").slice(0, 10) + "T00:00:00"); return isNaN(t) ? null : Math.max(0, Math.round((today - t) / 864e5)); };
