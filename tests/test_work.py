@@ -528,6 +528,32 @@ class Work(unittest.TestCase):
                 os.environ["CLAUDE_CODE_HOST_SESSION_ID"] = real[1]
         return code, out.getvalue()
 
+    def test_recall_by_name(self):
+        self.wk("piece", "add", "acme", "reports", "Report summary")
+        self.wk("piece", "add", "acme", "portal", "Login page")
+        code, block = self.wk("recall", "acme", "reports")
+        self.assertEqual(code, 0)
+        self.assertIn("Report summary", block)
+        self.assertNotIn("Login page", block)
+        for args in ((), ("wrong",)):
+            code, error = self.wk("recall", "acme", *args)
+            self.assertEqual(code, 2)
+            self.assertIn("reports", error)
+            self.assertIn("portal", error)
+        with mock.patch.object(work.Repo, "products", return_value={"reports": {}}):
+            self.assertEqual(self.wk("recall", "acme"), (0, block))
+
+    def test_recall_matches_only_the_recorded_t3_thread(self):
+        link = "t3-thread://v2/env/thread%3A12345678"
+        self.wk("product", "set", "acme", "reports", "--supervisor", link)
+        hook = {"source": "startup", "session_id": "12345678"}
+        with mock.patch.dict(os.environ, T3CODE_THREAD_ID="thread:12345678"):
+            self.assertIn("your list", self.recall(hook)[1])
+            self.assertEqual(self.recall(hook | {"agent_id": "builder"}), (0, ""))
+        for other in ("thread:12345678:child", "thread:1234567"):
+            with mock.patch.dict(os.environ, T3CODE_THREAD_ID=other):
+                self.assertEqual(self.recall(hook), (0, ""))
+
     def test_a_supervisor_gets_its_list_back_after_compaction(self):
         link = "claude://claude.ai/epitaxy/local_aaaa1111-2222"
         self.wk("product", "set", "acme", "reports", "--supervisor", link)
@@ -807,7 +833,7 @@ class Work(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(out.count("\n"), 1)  # one line in a checkout of a known repo
         self.assertIn("acme reports: 1 open", out)
-        self.assertNotIn("reread", out)  # a fact, not a command
+        self.assertIn("nh recall acme reports", out)
         self.assertEqual(self.recall({"session_id": "someone-else", "cwd": str(self.app), "source": "clear"})[1], out)
         for source in ("startup", "resume"):  # a chat that supervises no list starts with nothing added
             self.assertEqual(self.recall({"session_id": "someone-else", "cwd": str(self.app), "source": source}),

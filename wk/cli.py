@@ -254,14 +254,11 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--digest", default="", help="mark: the digest of the rows counted (see work.rows_digest)")
     s.add_argument("--nth", type=int, default=0, help="fix: the entry's place among that day's, from 1")
 
-    sub.add_parser("recall", help="What a supervisor reads when its chat starts or resumes, or after its memory is "
-                                  "compacted or cleared (run by a Claude hook)",
-                   description="Prints the list(s) this chat supervises: questions for the owner, open pieces with "
-                               "builder, branch, PR state and CI, their newest note line and the owner's decisions, "
-                               "turns held, standing orders, within about 4,000 characters. Claude Code runs it "
-                               "when a chat starts, resumes, is compacted or cleared, and passes the session as JSON "
-                               "on stdin; the chat is matched to the list whose "
-                               "supervisor link names it. Elsewhere it prints one line or nothing. Always exits 0.")
+    s = sub.add_parser("recall", help="Show a supervisor list by name or from a chat hook",
+                       description="Print a supervisor's list block. Omit the list if the repo has only one. "
+                                   "Without arguments, read session JSON from stdin and always exit 0.")
+    s.add_argument("repo", nargs="?")
+    s.add_argument("product", metavar="list", nargs="?")
 
     s = sub.add_parser("reply-check", help="Sends a supervisor back to add a missing part of its reply (run by a Claude hook)",
                    description="Claude Code runs it when a chat is about to stop, passing the turn as JSON on stdin. "
@@ -741,7 +738,8 @@ def _recall(args, cwd) -> int:
             return 0
         ids = [str(hook.get("session_id") or ""), os.environ.get("CLAUDE_CODE_HOST_SESSION_ID", "")]
         here = Path(hook["cwd"]).resolve() if hook.get("cwd") else cwd
-        text = work.recall(settings.load(settings.path(args.settings)), ids, here, str(hook.get("source") or ""))
+        text = work.recall(settings.load(settings.path(args.settings)), ids, here, str(hook.get("source") or ""),
+                           os.environ.get("T3CODE_THREAD_ID", ""))
         if text:
             print(text)
     except Exception:  # noqa: BLE001 - a broken settings file or repo must never break a chat's start
@@ -890,7 +888,7 @@ def main(argv: list[str] | None = None) -> int:
             pass
     args = parser().parse_args(argv)
     cwd = args.cwd.resolve()
-    if args.cmd == "recall":
+    if args.cmd == "recall" and args.repo is None:
         return _recall(args, cwd)
     if args.cmd == "reply-check":
         return _reply_check(args)
@@ -909,6 +907,10 @@ def main(argv: list[str] | None = None) -> int:
         where = settings.path(args.settings)
         s = settings.load(where)
         c = args.cmd
+        if c == "recall":
+            from . import work
+            print(work.recall_named(s, args.repo, args.product))
+            return 0
         if c not in ("setup", "update"):
             updated = upkeep.auto_update(where, s)
             if updated:
