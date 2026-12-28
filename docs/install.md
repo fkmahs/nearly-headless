@@ -47,12 +47,13 @@ Give your name, and one `--repo` for each repo you work in (none is fine to star
 
 (Windows: `C:\Projects\nearly-headless\bin\nh.cmd setup ...`, with Windows paths.)
 
-It writes this laptop's settings file (`~/.nearly-headless/settings.toml`), clones the repos, installs the skills and the instructions every chat reads for Claude (and Codex), and adds to `~/.claude/settings.json`, keeping what is there: the hook that gives a supervisor its list when its chat starts, resumes or is compacted or cleared, the reply-check hooks (off until you list parts, below), a compact window of 256,000 tokens (left as it is if you set your own), and Claude's push to your phone (left off if you turned it off). **Works when** it prints `"created": true`.
+It writes this laptop's settings file (`~/.nearly-headless/settings.toml`), clones the repos, installs the skills and the instructions every chat reads for Claude (and Codex), and adds to `~/.claude/settings.json`, keeping what is there: the hook that gives a supervisor its list when its chat starts, resumes or is compacted or cleared, the reply-check hooks (off until you list parts, below), the merge guard (agents merge only with `nh merge` in your repos), a compact window of 256,000 tokens (left as it is if you set your own), and Claude's push to your phone (left off if you turned it off). **Works when** it prints `"created": true`.
 
 - **Updates.** A new laptop doesn't update itself: `nh update` moves it to the newest release when you choose (setup's `"auto_update"` line says so). To have it check GitHub once a day and update on its own, add `--auto-update` to setup, now or on any later run; `auto_update = false` in the settings file turns it off again.
 
 - **Your own instructions.** Every chat reads the kit's neutral default, `templates/instructions.md`, which describes how the kit's work flows. To use your own, write them in a file of yours, add `instructions = "<that file>"` to the settings file above its first `[table]`, and run setup again.
 - If it says expectations `"installed": false`, you already had your own `~/.claude/CLAUDE.md`: setup never overwrites it. Add the line it shows to that file, and copy in the section from `templates/compact-instructions.md`.
+- **Codex** gets the merge guard too, in `~/.codex/hooks.json`, but skips it, without saying so, until you trust it: in Codex, run `/hooks` once and trust `nh merge-guard`. `nh doctor` shows a warning until then.
 - If it says hook `"installed": false`, your `~/.claude/settings.json` couldn't be read: fix it, then run setup again.
 - Setup never overwrites the settings file. To add a repo later, run `nh setup --repo "..."` the same way: it adds any repo the file lacks, clones it if its folder is missing, and lists what it added (`"added"`) and what was already there (`"already_there"`). To change a repo, edit that file.
 
@@ -73,7 +74,7 @@ Every line should start with `ok` (a `warn` line is advice). For a `FIX` line:
 | settings file, or owner | step 4 |
 | GitHub CLI (gh) | step 1 |
 | Docker | start Docker Desktop (step 1) |
-| a skill, your instructions, the recall or reply-check hook, phone push, or compacting long chats | `nh setup` again (it keeps your settings) |
+| a skill, your instructions, the recall, reply-check or merge-guard hook, phone push, or compacting long chats | `nh setup` again (it keeps your settings) |
 | Repo '...' is not at ... | clone it there, or fix its path in the settings file |
 | main checkout on main (found '...') | in that repo's folder, switch to the branch it names: `git switch main`. A repo whose default branch isn't main (`master`, say) adds `base = "master"` to its `[repos.<name>]` entry in the settings file |
 | CI follows the nearly-headless template | the repo's own CI needs a fix: a piece for its supervisor, not a laptop problem |

@@ -441,6 +441,8 @@ class Install(unittest.TestCase):
         old = upkeep.claude_dir
         upkeep.claude_dir = lambda: self.claude
         self.addCleanup(setattr, upkeep, "claude_dir", old)
+        self.addCleanup(setattr, upkeep, "codex_dir", upkeep.codex_dir)
+        upkeep.codex_dir = lambda: self.claude / "no-codex"  # never the laptop's own
 
     def test_installed_once_beside_everything_else(self):
         path = self.claude / "settings.json"
@@ -474,7 +476,7 @@ class Install(unittest.TestCase):
         upkeep.install_hook(upkeep.BROWSER_GUARD)
         after = json.loads(path.read_text(encoding="utf-8"))
         self.assertEqual([g["matcher"] for g in after["hooks"]["PreToolUse"]],
-                         ["Bash|PowerShell", upkeep.BROWSER_GUARD[1]])
+                         [upkeep.MERGE_GUARD[1], upkeep.BROWSER_GUARD[1]])
         self.assertEqual(len(after["hooks"]["Stop"]), 2)
         self.assertEqual(after["hooks"]["UserPromptSubmit"], [{"hooks": [upkeep._hook(upkeep.REMIND)]}])
         self.assertEqual(len(after["hooks"]["SessionStart"]), 5)

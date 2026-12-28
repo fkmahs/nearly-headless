@@ -28,6 +28,7 @@ production.
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 import urllib.request
@@ -374,32 +375,113 @@ def _release(step: str, version: str, where: Path) -> str:
     return command_center(version, where=where)
 
 
-# ---------------------------------------------------------------- the PreToolUse hook: no raw merge in a supervisor chat
+# ---------------------------------------------------------------- the PreToolUse hook: no merge outside nh merge
 
 ESCAPE = "NH_RAW_MERGE"  # written in the command itself (NH_RAW_MERGE=1 gh pr merge ...): let through, and logged
 _ESCAPED = re.compile(ESCAPE + r"""\s*=\s*['"]?1""")
-REFUSAL = ("A raw gh pr merge skips the merge sequence (approval, freshness gate, green CI, tear-down). Use "
-           "nh merge --pr N --sha S (add --piece P<n>, and --release vX.Y.Z where the repo releases by tag; "
-           "--dry-run shows the steps). Only if nh merge can't do it and the owner said so: put " + ESCAPE + "=1 in "
+REFUSAL = ("A raw gh pr merge skips the merge sequence (approval, freshness gate, green CI, tear-down). Only on the "
+           "owner's yes, use nh merge --pr N --sha S (add --piece P<n>, and --release vX.Y.Z where the repo releases by "
+           "tag; --dry-run shows the steps). Only if nh merge can't do it and the owner said so: put " + ESCAPE + "=1 in "
            "the command; that is logged.")
+TOOL_REFUSAL = ("This merge tool skips the merge sequence (approval, freshness gate, green CI, tear-down). Only on the "
+                "owner's yes, run nh merge --pr N --sha S in a shell, from the PR's repo.")
+UNSURE = " nh couldn't tell which repo this merges in; if it is one nh doesn't manage, name it as owner/name ({how})."
+TOOL = re.compile(r"^mcp__.*(?:pull_request_merge|merge_pull_request)$")  # T3 Code's merge tool, and GitHub's own
+_SPACED = re.compile(r"""\"[^\"]*\s[^\"]*\"|'[^']*\s[^']*'""")  # a quoted sentence (--body "..."): names no repo
+_URL = re.compile(r"""(?:^|\s)["']?(https?://[^\s"']+?)/(?:-/)?(?:pull|merge_requests)/\d+""")
+_REPO = re.compile(r"""\s(?:--repo(?:\s+|=)|-R\s*=?\s*)["']?([^\s"']+)""")
+_GH_REPO = re.compile(r"""\bGH_REPO\s*=\s*["']?([^\s"';&|]+)""")
+_CD = re.compile(r"^\s*(?:cd|chdir|pushd|sl|set-location|push-location)(?=\s|$)(?:\s+(?:-\w+|--|/d)(?=\s))*(.*)$", re.I | re.S)
+_BACK = re.compile(r"^\s*(?:popd|pop-location)\b", re.I)
 
 
-def guard(hook: dict) -> tuple[str, str]:
-    """(decision, the command's first line): "deny" for a Bash or PowerShell call that runs gh pr merge in a chat
-    that loaded the supervisor skill; "escaped" for one carrying NH_RAW_MERGE=1; "" for everything else (builders and
-    other subagents, chats that aren't supervisors, every other command). A step counts only when it runs gh pr merge
-    itself, as nh audit measure reads it: never the words inside a grep, an echo or a commit message."""
-    from . import audit, reply
-    if hook.get("agent_id") or hook.get("tool_name") not in ("Bash", "PowerShell"):
-        return "", ""
-    command = str((hook.get("tool_input") or {}).get("command") or "")
-    if not any(kind == "merge" for kind, _ in audit.steps(command)):
-        return "", ""
-    transcript = Path(str(hook.get("transcript_path") or ""))
-    if not (hook.get("transcript_path") and transcript.is_file() and reply.is_supervisor(transcript)):
-        return "", ""
-    first = command.strip().splitlines()[0][:200]
-    return ("escaped" if _ESCAPED.search(command) else "deny"), first
+def _slug(text: str) -> str:
+    """owner/name, in lower case, from a git address, a page's address or the name itself; "" when it is neither."""
+    m = re.fullmatch(r"(?:.*[/:])?([\w.-]+)/([\w.-]+?)(?:\.git)?/?", text.strip().replace("\\", "/"))
+    return f"{m[1]}/{m[2]}".lower() if m else ""
+
+
+def _remotes(folder: Path) -> set[str]:
+    """The repos a checkout's remotes name; none when it isn't a checkout."""
+    if not folder.is_dir():
+        return set()
+    out = core.git(folder, "config", "--get-regexp", r"^remote\..*\.url$", check=False)
+    return {x for line in out.splitlines() if " " in line and (x := _slug(line.split(" ", 1)[1]))}
+
+
+def _cd(folder: Path | None, target: str) -> Path | None:
+    """Where a cd leads; None when only the shell knows (a variable, cd -)."""
+    target = re.sub(r"\s+\d?>.*$", "", target, flags=re.S).strip().strip("\"'")
+    if re.search(r"[$`%*]", target) or target == "-":
+        return None
+    if m := re.match(r"^/([A-Za-z])(?=/|$)", target):  # Git Bash's /c/... on Windows
+        if os.name == "nt":
+            target = f"{m[1]}:/{target[3:]}"
+    where = Path(target or "~").expanduser()
+    return where if where.is_absolute() else folder / where if folder else None
+
+
+def _named(step: str, command: str) -> str | None:
+    """The repo a gh pr merge names, as gh reads it: the PR's address, else --repo, else GH_REPO; None for none."""
+    bare = _SPACED.sub(" ", step)
+    m = _URL.search(bare) or _REPO.search(bare) or _GH_REPO.search(command)
+    return m[1] if m else os.environ.get("GH_REPO") or None
+
+
+def _targets(hook: dict) -> list[str | Path | None]:
+    """What each raw merge in this call merges in: a repo's name, else the folder it runs in; None when neither can
+    be told. Empty when it merges nothing."""
+    here = Path(str(hook["cwd"])) if hook.get("cwd") else None
+    given = hook.get("tool_input") if isinstance(hook.get("tool_input"), dict) else {}
+    if TOOL.match(str(hook.get("tool_name") or "")):
+        name = given.get("repository") or "/".join(str(given[k]) for k in ("owner", "repo") if given.get(k))
+        return [str(name) if name else here]
+    if hook.get("tool_name") not in ("Bash", "PowerShell"):
+        return []
+    from . import audit
+    command, found = str(given.get("command") or ""), []
+    folders = [here]  # after a cd inside a group, the merge may run in either folder: each counts
+    for kind, _, step in audit.walk(command):
+        if m := _CD.match(step):
+            folders = (folders if "(" in command else []) + [_cd(folders[-1], m[1])]
+        elif _BACK.match(step):
+            folders = [None]
+        elif kind == "merge":
+            name = _named(step, command)
+            found += [name] if name else folders
+    return found
+
+
+def _managed(s: dict) -> set[str]:
+    """The GitHub repos nh manages on this laptop: each repo in the settings, and the kit."""
+    tops = [Path(i["path"]) for i in (s.get("repos") or {}).values() if i.get("path")]
+    return set().union(*(_remotes(t) for t in [*tops, settings.kit(s)] if t))
+
+
+def guard(hook: dict, s: dict) -> tuple[str, str, str]:
+    """(decision, what was called, the refusal): "deny" for a gh pr merge, or an app's own merge tool, on a repo nh
+    manages, in any chat or subagent; "escaped" for a command carrying NH_RAW_MERGE=1; "" for everything else. A repo
+    that can't be told is refused too: naming it costs a moment, and a merge can't be taken back. A step counts only
+    when it runs gh pr merge itself, as nh audit measure reads it: never the words inside a grep, an echo or a commit
+    message."""
+    targets = _targets(hook)
+    managed = _managed(s) if targets else set()
+    if not managed:
+        return "", "", ""
+    sure = unsure = False
+    for t in targets:
+        names = _remotes(t) if isinstance(t, Path) else {_slug(t)} - {""} if t else set()
+        sure, unsure = sure or bool(names & managed), unsure or not names
+    if not (sure or unsure):
+        return "", "", ""
+    given = hook["tool_input"]
+    if TOOL.match(hook["tool_name"]):
+        said, refusal, how = f"{hook['tool_name']} {json.dumps(given)}"[:200], TOOL_REFUSAL, "repository"
+    else:
+        said, refusal, how = given["command"].strip().splitlines()[0][:200], REFUSAL, "--repo"
+        if _ESCAPED.search(given["command"]):
+            return "escaped", said, ""
+    return "deny", said, refusal + ("" if sure else UNSURE.format(how=how))
 
 
 def guard_log(where: Path, session: str, decision: str, command: str) -> None:

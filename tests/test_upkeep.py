@@ -1100,6 +1100,52 @@ class Upkeep(unittest.TestCase):
         finally:
             upkeep.KIT = real
 
+    def test_the_merge_guard_replaces_its_older_entry(self):
+        spec, mine = upkeep.MERGE_GUARD, {"matcher": "Bash|PowerShell", "hooks": [{"type": "command", "command": "my-own-check"}]}
+        for agent in ("Claude", "Codex"):
+            path = upkeep.hook_file(agent)
+            old = {"matcher": "Bash|PowerShell", "hooks": [upkeep._hook(spec, agent)]}
+            new = {"matcher": spec[1], "hooks": [upkeep._hook(spec, agent)]}
+            stood = [mine, new, mine] if agent == "Codex" else [mine, mine, new]  # Codex keeps your trust by place
+            for before, after in (([mine, old, mine], stood), ([new, old], [new]), ([old, new], [new]),
+                                  ([{"matcher": "Bash|PowerShell", "hooks": mine["hooks"] + old["hooks"]}], [mine, new])):
+                core.write_json(path, {"theme": "dark", "hooks": {"PreToolUse": before}})
+                self.assertTrue(upkeep.install_hook(spec, agent)["changed"])
+                self.assertEqual(core.read_json(path), {"theme": "dark", "hooks": {"PreToolUse": after}})
+                self.assertFalse(upkeep.install_hook(spec, agent)["changed"])
+
+    def test_codex_gets_the_merge_guard_and_keeps_its_own_config(self):
+        self.assertEqual(upkeep.install_codex_hook(), {})  # no Codex, nothing written
+        self.codex.mkdir()
+        config, path = self.codex / "config.toml", self.codex / "hooks.json"
+        config.write_text('model = "x"\n', encoding="utf-8")
+        mine = {"hooks": [{"type": "command", "command": "my-own-check"}]}
+        core.write_json(path, {"description": "mine", "hooks": {"PreToolUse": [mine], "Stop": [mine]}})
+        self.assertFalse(upkeep.hook_check()[-1]["ok"])
+        done = upkeep.install_codex_hook()["codex_merge_guard_hook"]
+        self.assertEqual((done["installed"], done["changed"], done["next"]), (True, True, upkeep.CODEX_TRUST))
+        launcher = str(upkeep.KIT / 'bin' / 'nh.cmd') if sys.platform == "win32" else f'"{core.posix(upkeep.KIT)}/bin/nh"'
+        ours = {"matcher": upkeep.MERGE_GUARD[1], "hooks": [
+            {"type": "command", "command": f"{launcher} merge-guard", "timeout": 30}]}
+        self.assertEqual(core.read_json(path), {"description": "mine", "hooks": {"PreToolUse": [mine, ours], "Stop": [mine]}})
+        self.assertEqual(config.read_text(encoding="utf-8"), 'model = "x"\n')
+        self.assertTrue(upkeep.hook_check()[-1]["ok"])
+        if sys.platform == "win32":  # Codex on Windows breaks a quoted path, so one with a space goes by its short name
+            spaced = self.tmp / "my own kit" / "bin" / "nh.cmd"
+            spaced.parent.mkdir(parents=True)
+            spaced.write_text("", encoding="utf-8")
+            self.assertNotRegex(upkeep._short(spaced), " ")
+            self.assertTrue(core.same_path(upkeep._short(spaced), spaced))
+        warned = lambda: any("/hooks" in c["check"] and c.get("warn") for c in upkeep.doctor({}, self.settings))  # noqa: E731
+        self.assertTrue(warned())
+        for place, trusted in (("0:0", False), ("1:0", True)):  # Codex keeps each yes by the hook's file and place
+            config.write_text(f"[hooks.state.'{path}:pre_tool_use:{place}']\ntrusted_hash = \"sha256:1\"\n", encoding="utf-8")
+            self.assertEqual((upkeep.codex_trusts(), warned()), (trusted, not trusted))
+        self.assertNotIn("next", upkeep.install_codex_hook()["codex_merge_guard_hook"])
+        path.write_text("[1]", encoding="utf-8")
+        self.assertFalse(upkeep.install_codex_hook()["codex_merge_guard_hook"]["installed"])
+        self.assertEqual(path.read_text(encoding="utf-8"), "[1]")
+
     def test_a_settings_file_claude_cant_read_is_left_alone(self):
         path = self.claude / "settings.json"
         path.parent.mkdir(parents=True)
