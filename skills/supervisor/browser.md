@@ -1,6 +1,16 @@
-# Browser work and signing in
+# Browser and desktop work
 
-For every chat that uses Claude in Chrome: supervisors, project managers, builders and their small agents.
+For every chat doing browser or desktop work. Handoffs need T3 Code; elsewhere, use your own tools under the same rules, or report what you can't do.
+
+Do the step yourself if it is your app's below; otherwise hand it off. Never delegate what queries, scripts or APIs can answer.
+
+- Requested public or local browsing without sign-in: T3 preview in either app.
+- Signed-in sites: Claude in Chrome, never computer use. Codex delegates to Claude.
+- Desktop apps: Codex computer use. Claude delegates to Codex.
+
+Use T3 `delegate_task` on the same laptop with the other provider. Give exact steps, site or app, mapped browser and account label, if any, prohibitions and expected result. Tell the child to follow this file, do only that step itself, never delegate it on, then report back and stop. Quote the owner's approval for any write, send or delete; without one, the child only reads. Sign-in follows the steps below. Never widen permissions or include passwords or codes. If unavailable or unsuccessful, report why and stop without workarounds.
+
+## Claude in Chrome
 
 Claude in Chrome has **one selected browser shared by every chat**: another chat may have switched it since your last step. Work sites belong together in one browser; a browser used for email and chat is kept separate. Your list's browser map (`nh browser list <repo> <product>`; the start block's `Browsers` line) names the browser and account for each site.
 

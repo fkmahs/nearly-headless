@@ -29,7 +29,7 @@ Add only what they approved. You never start builders on other lists: their supe
 A client message about another list's work goes to that list's supervisor, with its link.
 
 ## Browser work
-Follow the supervisor's `browser.md` from the first page: select the client's browser again before every sign-in check; on a sign-in page run `nh login <repo> <site>`, wait 15 seconds and check again before asking the owner once, whatever a project memory says (the kit wins; flag that memory to the owner).
+Follow the supervisor's `browser.md` before browser or desktop work: select the client's browser again before every sign-in check; on a sign-in page run `nh login <repo> <site>`, wait 15 seconds and check again before asking the owner once, whatever a project memory says (the kit wins; flag that memory to the owner).
 
 ## In Claude's sidebar
 Titled `Project manager — <client>`.
