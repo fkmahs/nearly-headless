@@ -10,6 +10,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import date, timedelta
 from pathlib import Path
@@ -62,6 +63,70 @@ class Check(unittest.TestCase):
 
     def tearDown(self):
         check._gh, dashboard._gh = self.real_gh
+
+    def test_local_work_uses_the_newest_change_and_a_strict_day(self):
+        self.wk("product", "add", "acme", "portal", "--line", "Portal")
+        sh(self.app, "commit", "--allow-empty", "-m", "local")
+        stamp = int(sh(self.app, "log", "-1", "--format=%ct"))
+        for filename, age in (("code.js", 60), ("new file", 0)):
+            path = self.app / filename
+            path.write_text("changed")
+            os.utime(path, (stamp - age, stamp - age))
+        with patch("wk.check.time.time", return_value=stamp + 86400) as now:
+            self.assertFalse([p for p in self.found() if p["kind"] == "unsaved"])
+            now.return_value += 1
+            hits = [p for p in self.found() if p["kind"] == "unsaved"]
+            self.assertEqual(len(hits), 2)
+            self.assertIn("1 unpushed commit", hits[0]["what"])
+            self.assertIn("2 uncommitted files", hits[1]["what"])
+            sh(self.app, "update-ref", "refs/remotes/other/copy", "HEAD")
+            self.assertEqual(len([p for p in self.found() if p["kind"] == "unsaved"]), 1)
+
+    def test_local_commits_make_cleanup_unsafe(self):
+        folder = self.tmp / "side"
+        sh(self.app, "worktree", "add", "-b", "side", str(folder))
+        sh(folder, "push", "origin", "side")
+        sh(folder, "commit", "--allow-empty", "-m", "local")
+        with patch("wk.check.time.time", return_value=time.time() + 90000):
+            for state in ("todo", "merged"):
+                if state == "merged":
+                    self.rows(state=state, branch="side", pr="5")
+                    sh(self.app, "commit", "-am", "record merge")
+                    sh(self.app, "push", "origin", "main")
+                hits = [p for p in self.found() if p["kind"] in ("teardown", "git", "unsaved")]
+                self.assertEqual(len(hits), 1)
+                self.assertIn("unpushed", hits[0]["what"])
+                self.assertNotIn("delete", hits[0]["fix"])
+
+    def test_linked_folders_skip_ignored_files_and_backed_up_detached_heads(self):
+        folder, detached = self.tmp / "linked", self.tmp / "temporary"
+        sh(self.app, "worktree", "add", "-b", "side", str(folder))
+        sh(self.app, "worktree", "add", "--detach", str(detached))
+        sh(folder, "commit", "--allow-empty", "-m", "local")
+        (self.app / ".git/info/exclude").write_text("ignored")
+        (folder / "ignored").touch()
+        for root in (folder, detached):
+            for i in range(7):
+                path = root / f"file {i}"
+                path.touch()
+                old = time.time() - 51 * 86400
+                os.utime(path, (old, old))
+        with patch("wk.check.time.time", return_value=time.time() + 5 * 86400):
+            hits = [p for p in self.found() if p["kind"] == "unsaved"]
+            self.assertEqual(len(hits), 2)
+            self.assertIn("1 unpushed commit, newest 5 days ago", hits[0]["what"])
+            self.assertEqual(hits[1]["item"], str(folder))
+            self.assertIn("7 uncommitted files, newest changed 8 weeks ago", hits[1]["what"])
+
+    def test_missing_folder_and_no_remote(self):
+        folder = self.tmp / "gone"
+        sh(self.app, "worktree", "add", "-b", "side", str(folder))
+        folder.rename(self.tmp / "moved")
+        self.assertTrue(any("gone" in check.line(p) for p in self.found() if p["kind"] == "unsaved"))
+        sh(self.app, "remote", "remove", "origin")
+        hits = [p for p in self.found() if p["kind"] == "unsaved"]
+        self.assertEqual(len(hits), 1)
+        self.assertIn("no remote", hits[0]["what"])
 
     def brief(self, text=NOTE):
         path = self.tmp / "brief.md"

@@ -65,6 +65,19 @@ class Work(unittest.TestCase):
         self.assertEqual(self.wk("product", "add", "acme", "reports", "--line", "Monthly reports")[0], 0)
         self.wk("product", "add", "acme", "portal", "--line", "The customer portal")
 
+    def test_replacing_or_clearing_a_supervisor_requires_takeover(self):
+        args = ("product", "set", "acme", "reports", "--supervisor")
+        for link in ("chat://first", "chat://first"):
+            self.assertEqual(self.wk(*args, link)[0], 0)
+        for link in ("chat://second", ""):
+            code, message = self.wk(*args, link)
+            self.assertNotEqual(code, 0)
+            for word in ("reports", "chat://first", "--takeover"):
+                self.assertIn(word, message)
+        for link in ("chat://second", ""):
+            self.assertEqual(self.wk(*args, link, "--takeover")[0], 0)
+        self.assertEqual(self.wk(*args, "chat://third")[0], 0)
+
     def save_note(self, pid="P1"):
         brief = self.tmp / "brief.md"
         brief.write_text(NOTE.replace("P1", pid), encoding="utf-8")
@@ -634,7 +647,7 @@ class Work(unittest.TestCase):
             # A new supervisor takes over without first reading the list.
             new = "019af110-0db3-7000-8000-000000000003"
             with mock.patch.dict(os.environ, CODEX_THREAD_ID=new, T3CODE_THREAD_ID="thread:new"):
-                self.wk("product", "set", "acme", "reports", "--supervisor", "t3-thread://v2/env/thread%3Anew")
+                self.wk("product", "set", "acme", "reports", "--supervisor", "t3-thread://v2/env/thread%3Anew", "--takeover")
             self.assertIn("Report summary", run(session_id=new)[1])
             self.assertEqual(run(), (0, ""))
 
