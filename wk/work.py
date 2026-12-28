@@ -22,6 +22,7 @@ import time
 import tomllib
 from collections import defaultdict
 from datetime import date, timedelta
+from itertools import chain
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -1016,20 +1017,19 @@ def _importance(lists: list[dict]) -> list[int]:
             + [id(p) for x in lists for p in x["pieces"] if p["todo"]])
 
 
-def _render(why: str, lists: list[dict], todo_notes: bool = True, keep: int | None = None, long: bool = True,
-            reminders: bool = True) -> str:
+def _render(why: str, lists: list[dict], todo_notes: bool = True, keep: int | None = None,
+            orders: bool = True, questions: bool = True, reminders: bool = True) -> str:
     """Most important first: the list's about and role, questions, pieces being built or ready, to-fix lines, to-do
     pieces, standing orders. keep: how many open pieces and to-fix lines to show in all, by importance across
-    the lists; the rest are counted on one line per list. long=False points to the questions and standing orders
-    instead of listing them."""
+    the lists; the rest are counted on one line per list. Orders and questions can each be replaced by a pointer."""
     out = [f"nearly-headless: your list as it stands now{f' ({why})' if why else ''}. "
            "Full notes: nh piece note <repo> <product> <id>."]
     kept = None if keep is None else set(_importance(lists)[:keep])
     for x in lists:
         out += [f"\n{x['title']}"] + _header(x)
-        qs = x["questions"] if long else []
+        qs = x["questions"] if questions else []
         out += [f"Waiting on the owner: {len(x['questions'])} question(s): nh question list {x['repo']} "
-                f"{x['product']}"] if x["questions"] and not long else []
+                f"{x['product']}"] if x["questions"] and not questions else []
         out += ["Waiting on the owner:"] + [f"- {q['id']}: {_short(q['question'], 160)}"
                                             + (f" ({q['piece']})" if q.get("piece") else "") for q in qs] if qs else []
         ordered = [p for p in x["pieces"] if not p["todo"]] + [p for p in x["pieces"] if p["todo"]]
@@ -1052,7 +1052,7 @@ def _render(why: str, lists: list[dict], todo_notes: bool = True, keep: int | No
         hidden = len(ordered) - len(shown)
         out += [f"{hidden} more open pieces: nh piece list {x['repo']} {x['product']}"] if hidden else []
         out += [y for y in (x["gh"], x["turns"]) if y]
-        if x["orders"] and not long:
+        if x["orders"] and not orders:
             out.append(f"Standing orders: {len(x['orders'])}: nh order list {x['repo']} {x['product']}")
         elif x["orders"]:
             out += ["Standing orders:"] + [f"{n}. {t}" for n, t in enumerate(x["orders"], 1)]
@@ -1060,24 +1060,21 @@ def _render(why: str, lists: list[dict], todo_notes: bool = True, keep: int | No
 
 
 def _capped(why: str, lists: list[dict], *, codex: bool = False) -> str:
-    """Drop to-do note lines, reminders, to-dos and fixes before shortening orders and questions.
-    Only the short form may hide pieces being built or ready."""
+    """Drop reminders, to-do note lines, to-dos and fixes in that order. Shorten orders first, then
+    questions, before hiding any piece being built or ready."""
     # Codex spills text above 2,500 estimated tokens (four UTF-8 bytes each).
     def fits(text):
         return len(text) <= RECALL_CAP and (not codex or len(text.encode()) <= 10_000)
 
     active = sum(not p["todo"] for x in lists for p in x["pieces"])
     total = sum(len(x["pieces"]) + len(x["fixes"]) for x in lists)
-    for long in (True, False):
-        for notes in (True, False):
-            text = _render(why, lists, notes, long=long)
-            if fits(text):
-                return text
-        for keep in range(total, (active if long else 0) - 1, -1):
-            text = _render(why, lists, False, keep, long, reminders=False)
+    for orders, questions in ((True, True), (False, True), (False, False)):
+        minimum = active if questions else 0
+        for keep in chain([None], range(total, minimum - 1, -1)):
+            text = _render(why, lists, keep is None, keep, orders, questions, reminders=False)
             if fits(text):
                 # Use spare room for reminders only when they displace nothing else.
-                extra = _render(why, lists, False, keep, long)
+                extra = _render(why, lists, keep is None, keep, orders, questions)
                 return extra if fits(extra) else text
     # Only with many lists. Standing orders have already been replaced by pointers.
     text = text[:RECALL_CAP - 1]

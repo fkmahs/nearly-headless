@@ -844,11 +844,13 @@ class Work(unittest.TestCase):
     def test_orders_give_way_before_active_pieces(self):
         pieces = [{"head": f"{state} piece {i}", "todo": state == "todo", "notes": ["x" * 150]}
                   for i, state in enumerate(["building", "ready"] + ["todo"] * 6)]
-        block = dict(title="Reports", about="Exports", repo="acme", product="reports", questions=[],
+        block = dict(title="Reports", about="Exports", repo="acme", product="reports",
+                     questions=[{"id": "Q1", "question": "Include archived reports?"}],
                      pieces=pieces, fixes=[], gh="", turns="", orders=["x" * 3400])
         for orders, codex in [("x" * 3400, False), (chr(0x1f600) * 2500, True)]:
             out = work._capped("", [dict(block, orders=[orders])], codex=codex)
             self.assertIn("nh order list acme reports", out)
+            self.assertIn("Include archived reports?", out)
             self.assertIn("building piece 0", out)
             self.assertIn("ready piece 1", out)
             self.assertLessEqual(len(out), work.RECALL_CAP)
@@ -860,6 +862,16 @@ class Work(unittest.TestCase):
         self.assertIn("todo piece 7", out)
         self.assertIn("1. " + "x" * 2200, out)
         self.assertNotIn("Reminder", out)
+
+    def test_reminder_gives_way_before_todo_note_lines(self):
+        pieces = [{"head": f"Report {i}", "todo": True, "notes": [f"latest: update {i}"]} for i in range(8)]
+        block = dict(title="Reports", about="Exports", repo="acme", product="reports", questions=[],
+                     pieces=pieces, fixes=[], gh="", turns="", orders=[], reminders=["Rewrite old notes"])
+        full = work._render("", [block])
+        with mock.patch.object(work, "RECALL_CAP", len(full) - 1):
+            out = work._capped("", [block])
+        self.assertEqual(out.count("latest: update"), 8)
+        self.assertNotIn("Rewrite old notes", out)
 
     def test_recall_stays_under_its_cap_trimming_to_do_notes_first(self):
         sid = "local_cccc3333-4444"
