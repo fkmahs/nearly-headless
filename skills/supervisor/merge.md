@@ -2,7 +2,7 @@
 
 ## Before the yes: review by what the change does, two rounds at most
 Review by what a change does, not its file type. Anything that changes what agents or code do (skills, hooks, code, tests, settings, workflows) is reviewed, each round by a fresh read-only subagent (not a fork; it posts nothing):
-1. Round 1 uses **Opus** for a Codex build or **Codex** for a Claude build. Give only the PR link, sha and repo. Review the full PR per `brief.md`. Report blockers (broken behaviour, data loss or exposure, bypassed approval, missed goal) and up to three should-fixes. Skip nits. Send blockers and cheap fixes to the builder.
+1. In T3 Code use `delegate_task` for round 1, **Opus** reviewing Codex builds and **Codex** reviewing Claude builds. Outside T3 Code or without Codex, use fresh **Opus** and disclose the fallback on the PR. Give only PR link, sha and repo. Review the full PR per `brief.md`. Report blockers (broken behaviour, data loss or exposure, bypassed approval, missed goal) and up to three should-fixes. Skip nits. Send blockers and cheap fixes to the builder.
 2. Round 2 uses **Sonnet**. Give only the first findings and `git diff <round-1 sha> <new sha>` to verify fixes. If nothing needed fixing, review the full PR.
 3. Never more than two rounds: after round 2, check any last fix yourself; anything left is a risk in the approval request.
 

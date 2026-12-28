@@ -1,9 +1,9 @@
 # Starting a builder
 
-Give each background builder the `builder` skill and the brief below. Record it with `nh piece set <repo> <product> <id> --branch <branch> --chat <builder>`.
+Give background builders the `builder` skill and brief below. At launch record the worktree's actual branch with `nh piece set <repo> <product> <id> --branch <branch> --chat <builder>`. Update it on switches.
 
-- In T3 Code, check `orchestrator_capabilities`, then use `delegate_task` (async, Codex provider, current default coding model). Record `t3:<taskId>`. Completion wakes you. Never poll. Send fixes to the same child thread with `t3_thread_send`. Use worktree isolation for this project. Children start in your project, so for another repo specify its path and tell the builder to create its own worktree there from `origin/main`.
-- If Codex is unavailable, out of quota or the build needs Claude in Chrome throughout, use Claude and tell the owner why in one line.
+- In T3 Code check `orchestrator_capabilities`, then use `delegate_task` (async, Codex provider, current default coding model). Include your thread ID in the brief. Record `t3:<taskId>` and save `childThreadId` in the piece's note for fixes via `t3_thread_send`. Completion wakes you. Never poll. Use worktree isolation within your project. For another repo, specify its path and have the builder create its own worktree there from freshly fetched `origin/main`.
+- If Codex is unavailable or over quota, or Claude in Chrome is needed throughout, use Claude and tell the owner why in one line.
 - Outside T3 Code, use Agent with `isolation: "worktree"` and record `agent:<name>`.
 
 The brief, sized to the piece:
