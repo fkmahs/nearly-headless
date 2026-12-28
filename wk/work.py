@@ -7,8 +7,6 @@ pushed on the repo's base branch, so a clone on any laptop brings it along.
     .work/<product>/notes/P3.md    a piece's memory: brief, the owner's decisions, findings, where it stands
     .work/<product>/questions.md   what waits on the owner; removed once answered
     .work/<product>/orders.md      the owner's standing orders, one numbered line each
-    .work/<product>/inbox.md       messages routed to the list, a link and one line each; removed once handled
-    .work/communication_channels.md  where a client's work is talked about, for the scheduled routing run
 
 Nothing here holds money or rates, and `.work/` is removed before a repo is handed over.
 There is no status file: `status` is computed every time.
@@ -23,12 +21,11 @@ import re
 import time
 import tomllib
 from collections import defaultdict
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from pathlib import Path
 
 from . import core, settings
 from .core import KitError
-from .turns import Refused  # exit 1: an expected no
 from .turns import ONLY_TEXT, ci_result, rows as turn_rows, tests_not_needed
 
 NL, TAB = chr(10), chr(9)
@@ -575,213 +572,6 @@ def order(r: Repo, product: str, add: str = "", drop: int = 0) -> dict:
     return r.write("order", edit)
 
 
-# ---------------------------------------------------------------- communication channels
-
-CHANNELS = "communication_channels.md"  # in the client repo's .work/: its own how-to for each channel
-CHANNELS_TEMPLATE = Path(__file__).resolve().parents[1] / "templates" / CHANNELS
-CHECKED, CHECKED_LOCK = "wk-channels.json", "wk-channels.lock"  # this laptop's last-checked times, in the Git folder
-TEMPLATE_MARK = "TEMPLATE:"  # the template's warning line; no channel is read or moved while it is there
-CHANNEL = re.compile(r"^## +(\S[^\r\n]*?)[ \t\r]*$", re.M)  # a channel's heading, in an LF or CRLF checkout
-AHEAD = timedelta(minutes=5)  # how far ahead of this laptop's clock a last-checked time may be
-OVERLAP = timedelta(minutes=30)  # each check rereads this much before the last one; filed links are skipped
-FIRST_LOOK = timedelta(days=1)  # a channel never checked on this laptop is read from this long ago
-
-
-def channels(r: Repo, channel: str = "", at: str = "") -> dict:
-    """The client's channels file and each channel's last-checked time on this laptop. Starts the file from the
-    template when missing and saves the owner's hand edits (each a commit); otherwise only reads, so a quiet run writes
-    nothing. With `channel` and `at`, moves that channel's last-checked time: local state in the repo's Git folder,
-    never committed, never backwards, never ahead of now, never while the template's examples are there."""
-    path = r.dir / CHANNELS
-    now = datetime.now().astimezone().replace(second=0, microsecond=0)
-    if channel or at:
-        return _move_checked(r, path, _clean(channel), at, now)
-    edited = path.is_file() and bool(core.git(r.list_top, "status", "--porcelain", "--", str(path), check=False))
-    if path.is_file() and not edited:
-        return _channels_result(r, path, path.read_text(encoding="utf-8"), now)
-
-    def edit():
-        started = not path.is_file()
-        text = CHANNELS_TEMPLATE.read_text(encoding="utf-8") if started else path.read_text(encoding="utf-8")
-        core.atomic_text(path, text)
-        return [path], "channels started from the template" if started else "channels edited", \
-            _channels_result(r, path, text, now)
-    return r.write("channels", edit)
-
-
-def _move_checked(r: Repo, path: Path, channel: str, at: str, now: datetime) -> dict:
-    if not (channel and at):
-        raise KitError("Give the channel (--checked \"<its heading>\") and when its read started (--at)")
-    when = _time(at, "--at")
-    if when is None:
-        raise KitError("--at needs a time, e.g. 2026-11-04T10:30+05:00")
-    if when > now + AHEAD:
-        raise KitError(f"--at {_iso(when)} is in the future (now is {_iso(now)}): give the time the read started")
-    if not path.is_file():
-        raise KitError(f"{r.name} has no {DIR}/{CHANNELS} yet: nh channels {r.name} starts it")
-    text = path.read_text(encoding="utf-8")
-    if TEMPLATE_MARK in text:
-        raise KitError(f"{core.posix(path)} still holds the template's example channels: fill it in with the owner "
-                           f"and delete its {TEMPLATE_MARK} line first")
-    names = CHANNEL.findall(text)
-    if channel not in names:
-        raise KitError(f"No channel '{channel}' in {core.posix(path)}. Its channels: {', '.join(names) or 'none'}")
-    state = core.git_common_dir(r.top) / CHECKED
-    with core.locked(r.top, "channels", CHECKED_LOCK):
-        checked = _checked(state)
-        was = _time(checked.get(channel, ""), f"The last check of {channel} in {core.posix(state)}")
-        if was and when < was:
-            raise KitError(f"{channel} was last checked at {_iso(was)}; a last-checked time never moves backwards")
-        checked[channel] = _iso(when)
-        core.write_json(state, {"channels": checked})
-    return _channels_result(r, path, text, now) | {"moved": {channel: _iso(when)}}
-
-
-def _checked(state: Path) -> dict:
-    return dict(core.read_json(state).get("channels") or {}) if state.is_file() else {}
-
-
-def _time(value: str, what: str):
-    """An ISO date and time; without a zone it is this laptop's local time. None for 'never' or nothing."""
-    value = (value or "").strip()
-    if value.lower() in ("", "never"):
-        return None
-    try:
-        at = datetime.fromisoformat(value)
-    except ValueError as exc:
-        raise KitError(f"{what} '{value}' is not a time: give it like 2026-11-04T10:30+05:00") from exc
-    return (at if at.tzinfo else at.astimezone()).replace(second=0, microsecond=0)
-
-
-def _iso(at: datetime) -> str:
-    return at.isoformat(timespec="minutes")
-
-
-def _channels_result(r: Repo, path: Path, text: str, now: datetime) -> dict:
-    checked = _checked(core.git_common_dir(r.top) / CHECKED)
-    rows = []
-    for name in CHANNEL.findall(text):
-        was = _time(checked.get(name, ""), f"The last check of {name}")
-        rows.append({"channel": name, "last_checked": _iso(was) if was else "never",
-                     "read_from": _iso((was - OVERLAP) if was else (now - FIRST_LOOK))})
-    return {"channels": core.posix(path), "now": _iso(now), "template": TEMPLATE_MARK in text, "list": rows,
-            "text": text}
-
-
-# ---------------------------------------------------------------- inbox (messages routed to a list)
-
-INBOX = "inbox.md"
-ENTRY = re.compile(r"^## (I\d+) · (.+)$")
-INBOX_FIELDS = ["Link", "Channel", "When", "Piece", "Filed"]
-LINE_MAX = 200  # an entry is one line: what the message is about, never its text
-LAST_ID = re.compile(r"^Last id: I(\d+)[ \t\r]*$", re.M)  # the highest id ever used, so a handled one's is never reused
-# A link counts only whole: not inside a longer one (.../m/10 is not .../m/101, a thread link not one of its messages).
-# Before it: the line's start, a space, an opening bracket or a quote; after it: the end, a space, a closing bracket or
-# quote, or one punctuation mark that ends a sentence.
-BEFORE, AFTER = r"(?<![^\s(\[<\"'])", r"(?=$|[\s)\]>\"']|[.,;:](?:\s|$))"
-
-
-def inbox(r: Repo, product: str) -> list[dict]:
-    return _read_inbox(r.product(product) / INBOX)
-
-
-def _read_inbox(path: Path) -> list[dict]:
-    items = []
-    if path.is_file():
-        for line in path.read_text(encoding="utf-8").splitlines():
-            m = ENTRY.match(line)
-            if m:
-                items.append({"id": m[1], "line": m[2]})
-            elif items and line.startswith("- ") and ": " in line:
-                key, value = line[2:].split(": ", 1)
-                items[-1][key.lower()] = value
-    return items
-
-
-def _used(path: Path, items: list[dict]) -> int:
-    """The highest inbox id number ever used in this list: the file's own record, or its entries (an older file)."""
-    found = LAST_ID.search(path.read_text(encoding="utf-8")) if path.is_file() else None
-    return max([int(i["id"][1:]) for i in items] + [int(found[1]) if found else 0])
-
-
-def _write_inbox(path: Path, items: list[dict], used: int) -> None:
-    out = ["# Inbox", "", "Messages routed to this list, each a link and one line. Its supervisor handles each one and "
-           "marks it handled (nh inbox done), which removes it.", "", f"Last id: I{used}", ""]
-    for x in items:
-        out.append(f"## {x['id']} · {x['line']}")
-        out += [f"- {f}: {x[f.lower()]}" for f in INBOX_FIELDS if x.get(f.lower())]
-        out.append("")
-    core.atomic_text(path, "\n".join(out))
-
-
-def filed(r: Repo, link: str) -> str:
-    """Where a message's link is already filed in this repo, or "": any list's inbox now, or any commit that added or
-    removed it anywhere in .work/ (an inbox entry since handled, a piece's note line, a question since answered)."""
-    link = _clean(link)
-    if not link:
-        raise KitError("Give the message's link (--link)")
-    for product in r.products():
-        for x in _read_inbox(r.dir / product / INBOX):
-            if x.get("link") == link:
-                return f"{product} inbox {x['id']}"
-    whole = re.compile(BEFORE + re.escape(link) + AFTER)
-    # -S finds each commit whose .work/ change holds the text; keep the oldest where it is the whole link
-    for commit in reversed(core.git(r.list_top, "log", "-S", link, "--format=%h %s", "--", DIR, check=False).splitlines()):
-        diff = core.git(r.list_top, "show", "--format=", "--unified=0", commit.split(" ", 1)[0], "--", DIR, check=False)
-        if any(whole.search(x[1:]) for x in diff.splitlines() if x[:1] in "+-" and x[:3] not in ("+++", "---")):
-            return f"commit {commit}"
-    return ""
-
-
-def inbox_add(r: Repo, product: str, line: str, link: str, channel: str, when: str = "", piece: str = "") -> dict:
-    """Route one message to a list: its link and one line about it, never its text. Refused when the link is filed
-    already, so a rerun over the same messages adds nothing."""
-    line, link, channel = _clean(line), _clean(link), _clean(channel)
-    if not line:
-        raise KitError("Say in one line what the message is about")
-    if len(line) > LINE_MAX:
-        raise KitError(f"One line, at most {LINE_MAX} characters: the link carries the message")
-    if not link or " " in link:
-        raise KitError("Give the message's link (--link), one that opens it")
-    if not channel:
-        raise KitError("Name the channel it came from (--channel), as its heading in the channels file")
-    path = r.product(product) / INBOX
-    pid = _piece(r, product, piece)["id"] if _clean(piece) else ""
-    if when:
-        when_at = _time(when, "--when")
-        when = _iso(when_at) if when_at else ""
-
-    def edit():
-        where = filed(r, link)
-        if where:
-            raise Refused(f"Already filed ({where}): {link}")
-        items = _read_inbox(path)
-        used = _used(path, items) + 1  # the next number after the highest ever used, never a handled one's
-        x = {"id": f"I{used}", "line": line, "link": link, "channel": channel,
-             "when": when, "piece": pid, "filed": _iso(datetime.now().astimezone())}
-        _write_inbox(path, items + [x], used)
-        return [path], f"{product} inbox {x['id']}: {line}", {"added": x}
-    return r.write("inbox add", edit)
-
-
-def inbox_done(r: Repo, product: str, iid: str, how: str = "") -> dict:
-    """The supervisor handled an entry (an FYI, a line on a piece, a new piece, a drafted reply): it is removed. The
-    commit keeps its link, so the duplicate check still finds it."""
-    how = _clean(how)
-    if not how:
-        raise KitError("Say how it was handled (--how), e.g. \"FYI\", \"note on P3\", \"new piece P9\"")
-    path = r.product(product) / INBOX
-
-    def edit():
-        items = _read_inbox(path)
-        x = next((i for i in items if i["id"].lower() == iid.lower()), None)
-        if not x:
-            raise KitError(f"No inbox entry {iid} in {r.name} {product}")
-        _write_inbox(path, [i for i in items if i is not x], _used(path, items))
-        return [path], f"{product} inbox {x['id']} handled: {how}", {"handled": x, "how": how}
-    return r.write("inbox done", edit)
-
-
 # ---------------------------------------------------------------- hours
 
 def _who(cwd: Path) -> str:
@@ -987,7 +777,6 @@ def status(s: dict, recent_days: int = 7) -> list[dict]:
                                    for x in rows if x["state"] in FINISHED and (x["finished"] or x["updated"]) >= since],
                         "counts": {st: sum(x["state"] == st for x in rows) for st in STATES},
                         "questions": _read_questions(r.dir / product / "questions.md"),
-                        "inbox": len(_read_inbox(r.dir / product / INBOX)),
                         "orders": len(_read_orders(r.dir / product / "orders.md"))})
     return out
 
@@ -1138,7 +927,6 @@ def _recall_list(s: dict, r: Repo, product: str, fields: dict, owner: str, prs: 
         held = [g for g in turn_rows(r.top) if g["holder"] in branches]
     except (KitError, OSError, ValueError, KeyError):
         held = []
-    waiting = _read_inbox(d / INBOX)
     try:
         queue = queue_lines(queue_status(s, r, product, wait=deadline - time.monotonic()))
     except Exception as exc:  # noqa: BLE001 - the start block must never fail
@@ -1149,7 +937,6 @@ def _recall_list(s: dict, r: Repo, product: str, fields: dict, owner: str, prs: 
             "turns": "Turns held by this list's builders: " + "; ".join(
                 f"{g['holder']} on {g['resource']} ({', '.join(g['items'])}; {g['state']})" for g in held)
             if held else "",
-            "inbox": f"Inbox: {len(waiting)} message(s) to handle: nh inbox list {r.name} {product}" if waiting else "",
             "orders": _read_orders(d / "orders.md"),
             "browsers": browser_line(_read_tsv(d / BROWSERS, BROWSER_COLUMNS))}
 
@@ -1189,7 +976,7 @@ def _importance(lists: list[dict]) -> list[int]:
 
 def _render(why: str, lists: list[dict], todo_notes: bool = True, keep: int | None = None, long: bool = True) -> str:
     """Most important first: the list's about and role, questions, pieces being built or ready, to-fix lines, to-do
-    pieces, inbox, standing orders. keep: how many open pieces and to-fix lines to show in all, by importance across
+    pieces, standing orders. keep: how many open pieces and to-fix lines to show in all, by importance across
     the lists; the rest are counted on one line per list. long=False points to the questions and standing orders
     instead of listing them."""
     out = [f"nearly-headless: your list as it stands now{f' ({why})' if why else ''}. "
@@ -1219,7 +1006,7 @@ def _render(why: str, lists: list[dict], todo_notes: bool = True, keep: int | No
                 out += [f"{gone} more to fix: nh check {x['repo']} {x['product']}"] if gone else []
         hidden = len(ordered) - len(shown)
         out += [f"{hidden} more open pieces: nh piece list {x['repo']} {x['product']}"] if hidden else []
-        out += [y for y in (x["gh"], x["turns"], x["inbox"]) if y]
+        out += [y for y in (x["gh"], x["turns"]) if y]
         if x["orders"] and not long:
             out.append(f"Standing orders: {len(x['orders'])}: nh order list {x['repo']} {x['product']}")
         elif x["orders"]:
@@ -1246,7 +1033,7 @@ def recall(s: dict, ids: list[str], cwd: Path, source: str = "") -> str:
     """What a supervisor chat reads when it starts or resumes and after its context is compacted or cleared (`source`,
     from Claude's hook), short enough not to flood it. A list whose recorded supervisor link names one of `ids` (this
     chat's session ids) is shown: questions for the owner, pieces being built or ready (builder, branch, PR state and
-    CI), to-do pieces, each with its newest note line and the owner's newest decisions, turns held, inbox and standing
+    CI), to-do pieces, each with its newest note line and the owner's newest decisions, turns held and standing
     orders, within RECALL_CAP. Otherwise, after a compaction or clear in a checkout of a repo in the settings, one line
     per list with open work; anywhere else, nothing."""
     ids = [i for i in ids if len(i) >= 8]  # never match a link on a stray short value

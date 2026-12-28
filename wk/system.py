@@ -26,11 +26,9 @@ KIT = upkeep.KIT
 # that wk command's help.
 ROLES = {
     "you": ("You", "Talk to supervisors and say yes to merges and releases", None, ["supervisor"]),
-    "routing": ("Inbox routing", "Drops each new client message into the right list's inbox",
-                ("section", "skills/supervisor/routing.md", "Routing"), ["supervisor"]),
     "supervisor": ("Supervisor", "Keeps one list of work and talks to you about it", ("skill", "supervisor"),
                    ["queue", "lists"]),
-    "pm": ("Project manager", "One per client: calls, hours, the invoice and messages no list took",
+    "pm": ("Project manager", "One per client: calls, hours and the invoice",
            ("skill", "project-manager"), ["supervisor"]),
     "queue": ("Approved queue", "Starts the next pieces you approved as builders free up",
               ("section", "skills/supervisor/moving.md", "The approved queue"), ["builder"]),

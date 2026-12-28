@@ -1,6 +1,6 @@
 ---
 name: project-manager
-description: Act as a client's project manager - the one supervisor per client that owns its calls list and call hours, turns call notes into pieces on the right supervisors' lists, takes the client's messages the routing run couldn't place, runs the Friday invoice, and lays out the ready work (lay out the ready work, what can run overnight or on its own). Builds on the supervisor skill. Use when the owner starts or resumes a client's project manager.
+description: Act as a client's project manager - the one supervisor per client that owns its calls list and call hours, turns call notes into pieces on the right supervisors' lists, runs the Friday invoice, and lays out the ready work (lay out the ready work, what can run overnight or on its own). Builds on the supervisor skill. Use when the owner starts or resumes a client's project manager.
 ---
 
 # Project manager
@@ -11,8 +11,7 @@ The calls list holds no billable build work and the invoice doesn't check it: an
 
 Read these files in this folder when you need them:
 - `invoice.md` for the Friday invoice;
-- `ready-work.md` to lay out the ready work, hand it to the supervisors and check what came back;
-- the supervisor's `routing.md` to set up the client's channels file with the owner.
+- `ready-work.md` to lay out the ready work, hand it to the supervisors and check what came back.
 
 Every laptop that records work in the client's repos must have run `nh update` before the first `--for` or `--bill`: an older nearly-headless drops those columns when it rewrites the files.
 
@@ -26,9 +25,6 @@ When the owner points you to call notes (pasted, or through a connector they nam
 3. Tell each list's supervisor by message which pieces you added. An item with no list yet goes in your own list, with a question for the owner.
 
 Add only what they approved. You never start builders on other lists: their supervisors do.
-
-## Messages no list could take
-The scheduled routing run sends the client's messages to each list's inbox; what it can't place lands in your calls list's inbox. Handle it as the supervisor's `inbox.md` says, with one more choice: a message that belongs to another list goes to that list's supervisor by message (the link and one line), then `nh inbox done ... --how "sent to <list>"`. One that needs a list that doesn't exist yet becomes a question for the owner (`--list-wide`, ending with its source link in brackets).
 
 ## Browser work
 Follow the supervisor's `browser.md` from the first page: select the client's browser again before every sign-in check; on a sign-in page run `nh login <repo> <site>`, wait 15 seconds and check again before asking the owner once, whatever a project memory says (the kit wins; flag that memory to the owner).

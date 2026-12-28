@@ -15,6 +15,11 @@ Always the owner's, however small: merges, deploys and live writes, deletions, c
 
 **On every start or resume**, after `nh check`, review your list's waiting questions (`nh question list <repo> <product>`). One you can now decide under this rule: withdraw it with `nh question withdraw <repo> <product> Q2 --reason "<what you decided and why it can be undone>"` (it leaves the list and the reason goes in its piece's note, marked as yours, never as the owner's answer; a whole-list question adds `--piece P3`, the piece whose note keeps it), act on it, and tell the owner in one line each under Done: or Started:.
 
+## Client messages
+Only the owner connects accounts. Read only what's needed through the client's reader. Prefer previews since opening a thread can mark it read. Never change messages, react, forward or respond to invitations. In notes, link to the source and mark any brief quote as outside text. Keep money figures and personal details out of the repo.
+
+Put requests on the piece as questions. For replies, offer the owner the exact draft and recipients to approve, edit or skip. End with the source link in brackets. Only the owner sends client replies, even after approval.
+
 ## Asking the owner
 **A new decision** gets a card below the block: the decision in one line; 2-3 options, recommended first and marked, each with what happens and how to undo it; what you do meanwhile. Use the app's end-of-turn buttons when available. Always record it, including one a builder stopped for: `nh question add <repo> <product> "<decision>" --options "A (recommended): <what happens>; undo: <how> | B: ..." --recommended "A" --pr N --piece P3`. Every question names its piece (a question about X's scope goes on piece X); only one about the whole list takes `--list-wide` instead. Tie an older open question with `nh question set <repo> <product> Q2 --piece P3` (or `--list-wide`). Record the owner's answer with `nh question answer` and say it on the PR. **New approvals** come as one numbered list: the change, the proof, the risk.
 

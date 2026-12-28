@@ -69,7 +69,7 @@ class System(unittest.TestCase):
         self.setup_laptop()
         view = system.overview({})
         roles = {r["id"]: r for r in view["roles"]}
-        for want in ("supervisor", "builder", "reviewer", "pm", "routing", "check", "refresh", "release", "queue"):
+        for want in ("supervisor", "builder", "reviewer", "pm", "check", "refresh", "release", "queue"):
             self.assertIn(want, roles)
         self.assertEqual([r["id"] for r in view["roles"] if r["state"] == "missing"], [])  # every source is here
         self.assertTrue(all(t in roles for r in roles.values() for t in r["to"]))  # every hand-off goes somewhere
@@ -96,7 +96,7 @@ class System(unittest.TestCase):
         shutil.copytree(KIT / "templates", kit / "templates")
         (kit / "skills" / "builder" / "SKILL.md").write_text("---\nname: builder\ndescription: Builds things.\n---\n",
                                                             encoding="utf-8")
-        (kit / "skills" / "supervisor" / "routing.md").unlink()
+        (kit / "skills" / "supervisor" / "moving.md").unlink()
         shutil.rmtree(kit / "skills" / "project-manager")
         (kit / "templates" / "pull_request_template.md").unlink()
         shutil.copytree(KIT / "skills" / "catch-up", kit / "skills" / "brand-new")
@@ -104,7 +104,7 @@ class System(unittest.TestCase):
             view = system.overview({})
         roles = {r["id"]: r for r in view["roles"]}
         self.assertEqual(roles["builder"]["detail"], "Builds things.")
-        for gone in ("routing", "pm", "pr"):  # a guide section, a skill and a template that are gone show as missing
+        for gone in ("queue", "pm", "pr"):  # a guide section, a skill and a template that are gone show as missing
             self.assertEqual((roles[gone]["state"], roles[gone]["detail"]), ("missing", ""), gone)
         self.assertEqual(roles["builder"]["state"], "not current")  # no skills installed in this test's Claude folder
         self.assertIn("brand-new", {k["name"] for k in view["skills"]})
