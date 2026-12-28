@@ -27,6 +27,7 @@ production.
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -387,18 +388,28 @@ TOOL_REFUSAL = ("This merge tool skips the merge sequence (approval, freshness g
                 "owner's yes, run nh merge --pr N --sha S in a shell, from the PR's repo.")
 UNSURE = " nh couldn't tell which repo this merges in; if it is one nh doesn't manage, name it as owner/name ({how})."
 TOOL = re.compile(r"^mcp__.*(?:pull_request_merge|merge_pull_request)$")  # T3 Code's merge tool, and GitHub's own
-_SPACED = re.compile(r"""\"[^\"]*\s[^\"]*\"|'[^']*\s[^']*'""")  # a quoted sentence (--body "..."): names no repo
-_URL = re.compile(r"""(?:^|\s)["']?(https?://[^\s"']+?)/(?:-/)?(?:pull|merge_requests)/\d+""")
-_REPO = re.compile(r"""\s(?:--repo(?:\s+|=)|-R\s*=?\s*)["']?([^\s"']+)""")
-_GH_REPO = re.compile(r"""\bGH_REPO\s*=\s*["']?([^\s"';&|]+)""")
-_CD = re.compile(r"^\s*(?:cd|chdir|pushd|sl|set-location|push-location)(?=\s|$)(?:\s+(?:-\w+|--|/d)(?=\s))*(.*)$", re.I | re.S)
-_BACK = re.compile(r"^\s*(?:popd|pop-location)\b", re.I)
+_READERS = {"echo", "printf", "write-output", "write-host", "grep", "egrep", "fgrep", "rg", "findstr", "select-string",
+            "sls", "git", "man", "nh", "wk"}  # what follows these is text, not a command
+_CD = {"cd", "chdir", "pushd", "sl", "set-location", "push-location"}
+_BACK = {"popd", "pop-location"}
+_PWSH = {"pwsh", "powershell"}
+_SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "cmd"} | _PWSH
+_EVAL = {"eval", "iex", "invoke-expression", "powershell"}  # run a string with no flag before it
+_STRING = re.compile(r"-\w*c|-c\w*|/[ck]", re.I)  # the flag before a shell's command string
+_ENCODED = re.compile(r"-e(?:c|n\w*)?", re.I)  # PowerShell's base64 one
+_ELSEWHERE = re.compile(r"-C|--chdir(?:=.*)?|--cd|(?i:-wd|-wo\w*)")  # a wrapper's flag that changes the folder
+_VALUED = {"-b", "--body", "-t", "--subject", "-F", "--body-file", "-A", "--author-email", "--match-head-commit"}
+_PULL = re.compile(r"(https?://.+?)/(?:-/)?(?:pull|merge_requests)/\d+.*")
+_SHELL_FED = re.compile(r"(?<![\w.-])(?:bash|sh|zsh|dash|ksh|pwsh|powershell)(?![\w.-])", re.I)
+_HEREDOC = re.compile(r"^(.*?)(?<!<)<<(?!<)-?[ \t]*(['\"]?)([A-Za-z_][\w-]*)\2(.*)\n((?:.*\n)*?)[ \t]*\3[ \t]*$", re.M)
+_HERESTRING = re.compile(r"@(['\"])[ \t]*\n(?:.*\n)*?\1@")
 
 
 def _slug(text: str) -> str:
-    """owner/name, in lower case, from a git address, a page's address or the name itself; "" when it is neither."""
+    """owner/name, in lower case, from a git address, a page's address or the name itself; "" when it is neither, or
+    when part of it is only known to the shell."""
     m = re.fullmatch(r"(?:.*[/:])?([\w.-]+)/([\w.-]+?)(?:\.git)?/?", text.strip().replace("\\", "/"))
-    return f"{m[1]}/{m[2]}".lower() if m else ""
+    return f"{m[1]}/{m[2]}".lower() if m and not re.search(r"[$`%*()]", text) else ""
 
 
 def _remotes(folder: Path) -> set[str]:
@@ -409,23 +420,125 @@ def _remotes(folder: Path) -> set[str]:
     return {x for line in out.splitlines() if " " in line and (x := _slug(line.split(" ", 1)[1]))}
 
 
-def _cd(folder: Path | None, target: str) -> Path | None:
+def _cd(folder: Path | None, args: list[str]) -> Path | None:
     """Where a cd leads; None when only the shell knows (a variable, cd -)."""
-    target = re.sub(r"\s+\d?>.*$", "", target, flags=re.S).strip().strip("\"'")
-    if re.search(r"[$`%*]", target) or target == "-":
+    target = next((a for a in args if a == "-" or not re.match(r"-|/d$|\d?[<>]", a, re.I)), "~")
+    if re.search(r"[$`%*()]", target) or target == "-":
         return None
-    if m := re.match(r"^/([A-Za-z])(?=/|$)", target):  # Git Bash's /c/... on Windows
-        if os.name == "nt":
-            target = f"{m[1]}:/{target[3:]}"
-    where = Path(target or "~").expanduser()
+    if os.name == "nt" and (m := re.match(r"/([A-Za-z])(?=/|$)", target)):  # Git Bash's /c/...
+        target = f"{m[1]}:/{target[3:]}"
+    where = Path(target).expanduser()
     return where if where.is_absolute() else folder / where if folder else None
 
 
-def _named(step: str, command: str) -> str | None:
-    """The repo a gh pr merge names, as gh reads it: the PR's address, else --repo, else GH_REPO; None for none."""
-    bare = _SPACED.sub(" ", step)
-    m = _URL.search(bare) or _REPO.search(bare) or _GH_REPO.search(command)
-    return m[1] if m else os.environ.get("GH_REPO") or None
+def _merges(text: str, folder: Path | None, pwsh: bool = False) -> list[str | Path | None]:
+    """What each gh pr merge in a shell command merges in: the repo it names, else the folder it runs in, None when
+    that can't be told. One rule: the words count wherever they could run, whatever wraps them (a loop, an if, timeout,
+    $( ), bash -c); only a quoted text, a heredoc that isn't fed to a shell, a comment, and what follows echo, grep or
+    git don't."""
+    text = re.sub(r"[\\`]\n", " ", text.replace("\r\n", "\n"))  # a command continued on the next line
+    text = _HERESTRING.sub("''", _HEREDOC.sub(
+        lambda m: f"{m[1]} {m[4]}\n" + (m[5] if _SHELL_FED.search(m[1] + m[4]) else ""), text))
+    found, unclosed, escape = [], set(), "`" if pwsh else "\\"
+
+    def merge_in(before: list[str], args: list[str], here: Path | None) -> None:
+        named, plain, rest = None, [], iter(args)
+        for a in rest:
+            if m := re.fullmatch(r"(?:-[dmrs]*R=?|--repo=)(.+)", a):
+                named = m[1]
+            elif re.fullmatch(r"-[dmrs]*R|--repo", a):
+                named = next(rest, "$")
+            elif a in _VALUED:
+                next(rest, None)
+            elif a in ("-h", "--help"):
+                return
+            elif not a.startswith("-"):
+                plain.append(a)
+        if plain[:2] == ["pr", "merge"]:
+            address = next((m[1] for a in plain[2:] if (m := _PULL.fullmatch(a))), None)
+            found.append(address or named or next((w[8:] for w in before if w.startswith("GH_REPO=")), None) or here)
+
+    def run(words: list[str], folder: Path | None) -> Path | None:
+        """Reads one command; the folder the next one runs in."""
+        here = folder
+        for n, word in enumerate(words):
+            name, args = re.split(r"[\\/]", word)[-1].lower().removesuffix(".exe"), words[n + 1:]
+            if name in _READERS:
+                break
+            if name in _CD:  # one inside an if or a loop may not run
+                return _cd(folder, args) if n == 0 else None
+            if name in _BACK:
+                return None
+            if name == "gh":
+                merge_in(words[:n], args, here)
+                break
+            if _ELSEWHERE.fullmatch(word) or name in _SHELLS and any(_ELSEWHERE.fullmatch(a) for a in args):
+                here = None
+            if name in _EVAL or name in _SHELLS and any(_STRING.fullmatch(a) for a in args):
+                for a in args:
+                    if re.search(r"\s", a):
+                        found.extend(_merges(a, here, name in _PWSH or pwsh and name in _EVAL))
+            if name in _PWSH:
+                for flag, a in zip(args, args[1:]):
+                    if _ENCODED.fullmatch(flag):
+                        try:
+                            found.extend(_merges(base64.b64decode(a, validate=True).decode("utf-16-le"), here, True))
+                        except ValueError:
+                            pass
+        return folder
+
+    def quoted(i: int, folder: Path | None) -> tuple[str, int] | None:
+        """The quoted text starting at i and where it ends; None when it never does. A $( ) in it runs."""
+        if text[i] == "'":
+            end = text.find("'", i + 1)
+            return (text[i + 1:end], end + 1) if end > 0 else None
+        out, start, i = "", i, i + 1
+        while i < len(text):
+            c = text[i]
+            if c == '"':
+                return out, i + 1
+            if c == escape and i + 1 < len(text):
+                out, i = out + ("" if pwsh or text[i + 1] in '"\\$`' else c) + text[i + 1], i + 2
+            elif text.startswith("$(", i):
+                out, i = out + "$()", scan(i + 2, ")", folder)[0]
+            elif c == "`" and (end := text.find("`", i + 1)) > 0:
+                found.extend(_merges(text[i + 1:end], folder))
+                out, i = out + "$()", end + 1
+            else:
+                out, i = out + c, i + 1
+        unclosed.add(start)
+        return None
+
+    def scan(i: int, close: str, folder: Path | None) -> tuple[int, Path | None]:
+        """Reads commands from i up to the closing sign; where it ended, and the folder by then."""
+        words, word = [], None
+        while True:
+            c, after = text[i:i + 1], text[i + 1:i + 2]
+            if c in ("'", '"') and i not in unclosed and (q := quoted(i, folder)):
+                word, i = (word or "") + q[0], q[1]
+            elif c == escape and after and (pwsh or after in "\"'\\ $`"):
+                word, i = (word or "") + after, i + 2
+            elif c == "(":  # a subshell, $( ) or PowerShell's ( ): what it gives is unknown, and its cd stays inside
+                word, i = (word or "") + "()", scan(i + 1, ")", folder)[0]
+            elif c == "{" and (after == "}" or (word or "").endswith("$")) and (end := text.find("}", i)) > 0:
+                word, i = (word or "") + text[i:end + 1], end + 1  # xargs's {} or ${NAME}
+            elif c == "#" and word is None:
+                i = end if (end := text.find("\n", i)) > 0 else len(text)
+            elif c and c not in " \t;|&\n`){}" or c == "&" and (after == ">" or text[i - 1:i] in ("<", ">")):
+                word, i = (word or "") + c, i + 1
+            else:
+                words, word, i = words + ([] if word is None else [word]), None, i + 1
+                if c in (" ", "\t"):
+                    continue
+                folder, words = run(words, folder), []
+                if c in ("", close):
+                    return i, folder
+                if c == "{":
+                    i, inner = scan(i, "}", folder)
+                    folder = folder if inner == folder else None  # a cd in a block may not have run
+
+    scan(0, "", folder)
+    return found
 
 
 def _targets(hook: dict) -> list[str | Path | None]:
@@ -438,18 +551,11 @@ def _targets(hook: dict) -> list[str | Path | None]:
         return [str(name) if name else here]
     if hook.get("tool_name") not in ("Bash", "PowerShell"):
         return []
-    from . import audit
-    command, found = str(given.get("command") or ""), []
-    folders = [here]  # after a cd inside a group, the merge may run in either folder: each counts
-    for kind, _, step in audit.walk(command):
-        if m := _CD.match(step):
-            folders = (folders if "(" in command else []) + [_cd(folders[-1], m[1])]
-        elif _BACK.match(step):
-            folders = [None]
-        elif kind == "merge":
-            name = _named(step, command)
-            found += [name] if name else folders
-    return found
+    command = str(given.get("command") or "")
+    found = _merges(command, here, hook["tool_name"] == "PowerShell")
+    # gh reads GH_REPO before the folder: set earlier in the command, its value can't be told
+    inherited = None if "GH_REPO" in command else os.environ.get("GH_REPO") or ""
+    return [t if isinstance(t, str) or inherited == "" else inherited for t in found]
 
 
 def _managed(s: dict) -> set[str]:
@@ -461,9 +567,8 @@ def _managed(s: dict) -> set[str]:
 def guard(hook: dict, s: dict) -> tuple[str, str, str]:
     """(decision, what was called, the refusal): "deny" for a gh pr merge, or an app's own merge tool, on a repo nh
     manages, in any chat or subagent; "escaped" for a command carrying NH_RAW_MERGE=1; "" for everything else. A repo
-    that can't be told is refused too: naming it costs a moment, and a merge can't be taken back. A step counts only
-    when it runs gh pr merge itself, as nh audit measure reads it: never the words inside a grep, an echo or a commit
-    message."""
+    that can't be told is refused too: naming it costs a moment, and a merge can't be taken back. This guards
+    against habit, not a determined way round it."""
     targets = _targets(hook)
     managed = _managed(s) if targets else set()
     if not managed:

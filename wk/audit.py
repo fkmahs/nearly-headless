@@ -122,29 +122,22 @@ def steps(command: str, depth: int = 0) -> list[tuple[str, int | None]]:
     that run the command itself, never one inside a grep or an echo, nor a --help or an nh merge --dry-run. A shell
     started with a command string (bash -c, pwsh -Command or -EncodedCommand) is read into; one that can't be read
     counts as a merge if gh pr merge appears in it."""
-    return [(kind, pr) for kind, pr, _ in walk(command, depth) if kind]
-
-
-def walk(command: str, depth: int = 0) -> list[tuple[str, int | None, str]]:
-    """Every step of the command as (kind as in steps, or "" for any other step, PR number or None, its text)."""
     found = []
     for step in _split(command):
         if (shell := _SHELL_RUN.match(step)) and (inner := _inner(shell.group(1))) != "":
             if inner is not None and depth < 3:
-                found += walk(inner, depth + 1)
+                found += steps(inner, depth + 1)
             elif _RAW.search(step):
-                found.append(("merge", None, step))
+                found.append(("merge", None))
             continue
         if reply._HELP.search(step):
             continue
         if m := _MERGE.match(step):
-            found.append(("merge", _pr_of(m.group(1), merge=True), step))
+            found.append(("merge", _pr_of(m.group(1), merge=True)))
         elif m := _FRESH.match(step):
-            found.append(("gate", _pr_of(m.group(1)), step))
+            found.append(("gate", _pr_of(m.group(1))))
         elif (m := _NH_MERGE.match(step)) and not _DRY.search(m.group(1)):
-            found.append(("nh merge", _pr_of(m.group(1)), step))
-        else:
-            found.append(("", None, step))
+            found.append(("nh merge", _pr_of(m.group(1))))
     return found
 
 

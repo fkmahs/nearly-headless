@@ -419,6 +419,55 @@ class Guard(unittest.TestCase):
         self.settings.write_text("", encoding="utf-8")  # nh manages nothing here: nothing to guard
         self.assertEqual(self.run_hook('cd "$DIR" && gh pr merge 7'), "")
 
+    def test_the_repo_named_wins_over_the_folder_however_it_is_quoted_or_wrapped(self):
+        for args in ('--body "done" -R "{}"', '--subject "x" --repo "{}"', "--body 'a b' --repo='{}' -t \"c d\"", "-sdR {}",
+                     "\\\n  --merge \\\n  --repo {}", "\\\r\n  -R {}", '--body "it said \\"-R no/no\\"" -R {}',
+                     '--body "$(cat notes.md)" -R {}', "$(gh pr list -q x) -R {}", "-b https://github.com/x/y/pull/1 -R {}"):
+            command = "gh pr merge 5 " + args
+            self.assertIn('"deny"', self.run_hook(command.format("acme/app"), self.other), command)
+            self.assertEqual(self.run_hook(command.format("else/lib")), "", command)
+        for args in ("`\n  --repo {}", "`\r\n -R '{}'", "(gh pr list -q x) -R {}", '--body "say `"hi`"" -R {}'):
+            command = "gh pr merge 5 " + args
+            self.assertIn('"deny"', self.run_hook(command.format("acme/app"), self.other, tool_name="PowerShell"), command)
+            self.assertEqual(self.run_hook(command.format("else/lib"), tool_name="PowerShell"), "", command)
+
+    def test_a_merge_counts_whatever_wraps_it(self):
+        for command in ("for n in 5 6; do gh pr merge $n --merge; done", "if true; then gh pr merge 5; fi",
+                        "timeout 60 gh pr merge 5", "timeout -k 5 60 gh pr merge 5", "gh pr view 5 & gh pr merge 5",
+                        "! gh pr merge 5", "while ! gh pr merge 5; do sleep 9; done", "gh pr view 5 2>&1 && gh pr merge 5",
+                        'out="$(gh pr merge 5 2>&1)"', 'echo "$(gh pr merge 5)"', "echo `gh pr merge 5`", 'eval "gh pr merge 5"',
+                        "echo 5 | xargs -I{} gh pr merge {}", "gh pr -R acme/app merge 5", "f() { gh pr merge 5; }; f",
+                        "bash <<EOF\ngh pr merge 5\nEOF", "bash -c \"bash -c 'gh pr merge 5'\"", "echo it's; gh pr merge 5",
+                        '"$(' * 40 + "; gh pr merge 5"):  # quotes that never close are read once
+            self.assertIn('"deny"', self.run_hook(command), command)
+        for command in ("$out = gh pr merge 5 2>&1", "$out = (gh pr merge 5)", "5, 6 | ForEach-Object { gh pr merge $_ }",
+                        "foreach ($n in 5, 6) { gh pr merge $n }", 'try { gh pr merge 5 } catch { "no" }', 'iex "gh pr merge 5"',
+                        'cd "C:\\"; gh pr merge 5'):
+            self.assertIn('"deny"', self.run_hook(command, tool_name="PowerShell"), command)
+
+    def test_a_cd_counts_only_where_it_surely_holds(self):
+        app, other = core.posix(self.app), core.posix(self.other)
+        self.assertIn('"deny"', self.run_hook(f'bash -c "cd {other} && ls"; gh pr merge 5'))
+        self.assertEqual(self.run_hook(f'bash -c "cd {app} && ls"; gh pr merge 5', self.other), "")
+        self.assertEqual(self.run_hook(f"bash -c 'cd {other} && gh pr merge 5'"), "")
+        for command in (f"pwsh -WorkingDirectory {app} -Command 'gh pr merge 5'", f"env -C {app} gh pr merge 5",
+                        f"if true; then cd {other}; fi; gh pr merge 5", f"{{ cd {app}; }}; gh pr merge 5"):
+            self.assertIn("couldn't tell which repo", self.run_hook(command, self.other), command)
+
+    def test_a_repo_only_the_shell_knows_is_refused(self):
+        for command in ('gh pr merge 5 -R "$env:ORG/app"', "gh pr merge 5 -R (gh repo view)", "$env:GH_REPO = 'acme/app'; gh pr merge 5"):
+            self.assertIn("couldn't tell which repo", self.run_hook(command, self.other, tool_name="PowerShell"), command)
+        for command in ('gh pr merge 5 -R "${ORG}/app"', "gh pr merge 5 -R $(cat repo)", "export GH_REPO=acme/app; gh pr merge 5"):
+            self.assertIn("couldn't tell which repo", self.run_hook(command, self.other), command)
+
+    def test_the_words_as_text_are_let_through(self):
+        for command in ("cat > notes.md <<'EOF'\nThen run:\ngh pr merge 5\nEOF\nls", "cat <<-EOF >> run.sh\n\tgh pr merge 5\n\tEOF",
+                        "git commit -m \"$(cat <<'EOF'\nDon't run\ngh pr merge 5\nEOF\n)\"", "echo gh pr merge 5",
+                        "# gh pr merge 5\nls", "gh pr comment 5 --body 'run; gh pr merge 5'", "ls # then gh pr merge 5",
+                        "for f in *.md; do grep 'gh pr merge' $f; done", 'nh piece note P1 "(gh pr merge 5)"'):
+            self.assertEqual(self.run_hook(command), "", command)
+        self.assertEqual(self.run_hook("@'\nDon't run\ngh pr merge 5\n'@ | Set-Content x.md", tool_name="PowerShell"), "")
+
     def test_nh_merge_the_logged_escape_and_everything_else_go_through(self):
         for command in ("nh merge --pr 7 --sha abcdef1", "gh pr view 7", "git merge origin/main", "ls"):
             self.assertEqual(self.run_hook(command), "", command)
