@@ -10,7 +10,9 @@ Only a pure typo or wording fix that changes no behaviour skips review, and the 
 
 A reviewer of a NetSuite PR bound for production is also briefed with the kit's `toolkits/netsuite/audit.md`. Celigo flow changes: reviewers check proof against, and whoever switches on follows, `toolkits/celigo/changing-flows.md`.
 
-Before asking, clear the PR's `nh check` finding "Needs the latest main" with `nh refresh --pr <N>`, from the PR's repo: a clean merge of main with green CI gets a new `Ready @ <sha>`. When it refuses (it says why, changing nothing), message the builder to refresh (take main, re-run the mapped checks, re-screenshot, report the new sha). A batch of releases goes in order, each refreshed after the one before merges.
+For "Needs the latest main", run `nh refresh --pr <N>` in the PR repo. A clean merge with green CI gets a new `Ready @ <sha>`. On refusal, ask the builder to refresh, rerun mapped checks, retake screenshots and report the sha. Refresh each release after the previous merge.
+
+Before asking for the owner's yes and after every refresh, run `CONTRIBUTING.md` pre-merge checks at the exact PR commit and record results in the Ready comment.
 
 ## What a yes covers
 - A yes covers only the PRs and the scope it names, at the sha you brought it.

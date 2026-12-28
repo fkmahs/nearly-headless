@@ -32,6 +32,7 @@ nearly-headless stays generic: no client names, tickets, billing figures or pers
 | `wk/browser.py` (the browser-guard hook, saved memory against the kit) | `python -m unittest tests.test_browser tests.test_check tests.test_upkeep tests.test_system tests.test_reply` |
 | `wk/testmap.py` | `python -m unittest tests.test_testmap tests.test_turns` |
 | `wk-test.Dockerfile`, `wk/images/` (the Linux images `nh test` runs in; a changed file builds a new one) | `python -m unittest tests.test_testmap tests.test_work` |
+| `tests/mac.sh` | laptop only: `./tests/mac.sh` (requires macOS) |
 | `tests/test_<name>.py` | `python -m unittest tests.test_<name>` |
 | `toolkits/netsuite/signin.user.js`, `toolkits/netsuite/tests/signin_browser.js` (the sign-in userscript in a browser) | laptop only: `node toolkits/netsuite/tests/signin_browser.js` (needs Node and Playwright; see the file) |
 | `toolkits/celigo/signin.user.js`, `toolkits/celigo/tests/signin_browser.js` (the integrator.io sign-in userscript in a browser) | laptop only: `node toolkits/celigo/tests/signin_browser.js` (needs Node and Playwright; see the file) |

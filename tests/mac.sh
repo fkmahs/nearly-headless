@@ -8,7 +8,8 @@ fi
 
 cd "$(dirname "$0")/.."
 commit=$(git rev-parse HEAD)
-git diff --quiet HEAD || { echo "Use a clean checkout." >&2; exit 1; }
+status=$(git status --porcelain)
+[[ -z "$status" ]] || { echo "Use a clean checkout." >&2; exit 1; }
 version=$(sw_vers -productVersion)
 HOME=$(mktemp -d)
 export HOME
