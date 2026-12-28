@@ -420,6 +420,29 @@ class Where(unittest.TestCase):
         self.assertEqual(self.where(docker, platform="linux")[0], (None, ""))
         self.assertEqual(docker.calls, [])
 
+    def test_local_advice_only_for_multiple_targets_with_a_linux_image(self):
+        out = io.StringIO()
+        real = testmap.where
+
+        def advice(platform, *targets):
+            out.seek(0)
+            out.truncate()
+            with mock.patch.object(testmap, "where", side_effect=lambda top, local: real(top, local, platform)), \
+                    redirect_stdout(out):
+                testmap.run(self.top, {}, modules=list(targets), local=True)
+            return "Docker" in out.getvalue()
+
+        with mock.patch.object(testmap.core, "checkout_of", return_value=(self.top,)), \
+                mock.patch.object(testmap.core, "run", return_value=subprocess.CompletedProcess([], 0, "", "")):
+            for platform in ("win32", "darwin"):
+                self.assertFalse(advice(platform, "tests.a.One"))
+                self.assertFalse(advice(platform, "tests.a"))
+                self.assertTrue(advice(platform, "tests.a", "tests.b"))
+                self.assertTrue(advice(platform, "tests.a.One", "tests.a.Two"))
+            self.assertFalse(advice("linux", "tests.a", "tests.b"))
+            (self.top / testmap.DOCKERFILE).unlink()
+            self.assertFalse(advice("win32", "tests.a", "tests.b"))
+
     def test_the_container_is_removed_offline_and_mounts_the_checkout_read_only(self):
         argv = testmap.container_argv("wk-test:abc", self.top, "py -m unittest tests.test_work", "wk-test-1")
         self.assertEqual(argv[:4], ["docker", "run", "--rm", "--init"])

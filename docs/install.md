@@ -15,7 +15,7 @@ You need Python 3.11 or newer, git, and the GitHub CLI (`gh`, which supervisors 
 
 **Linux with an older Python.** `nh` needs Python 3.11 or newer. Debian 12 and Ubuntu 24.04 ship it as `python3`; Ubuntu 22.04 and Debian 11 ship an older one. Keep the system's `python3` as it is and install a newer one beside it (on Ubuntu: `sudo add-apt-repository ppa:deadsnakes/ppa`, then `sudo apt install python3.12`): `nh` uses `python3.13`, `python3.12` or `python3.11` when `python3` is older. On a container or server without `sudo`, run the same commands as root without it.
 
-On Windows and macOS, `nh test` runs the tests only in Linux, in Docker: minutes instead of tens of minutes. If Docker is off, `nh test` starts Docker Desktop and waits for it; if it can't, no tests run. Builders leave full testing to GitHub CI and don't need Docker for it. Tip: in Docker Desktop's settings, turn on "Start Docker Desktop when you sign in". Docker Desktop has its own licence terms, which you accept when you first open it.
+On Windows and macOS, `nh test` runs the tests only in Linux, in Docker: minutes instead of tens of minutes. If Docker is off, `nh test` starts Docker Desktop and waits for it; if it can't, no tests run. Builders need Docker Desktop for focused tests on these systems. GitHub CI runs the full suite. Tip: in Docker Desktop's settings, turn on "Start Docker Desktop when you sign in". Docker Desktop has its own licence terms, which you accept when you first open it.
 
 Open a new terminal. **Works when** `python3 --version` (Windows: `py --version`; Linux with an older system Python: `python3.12 --version`) shows 3.11 or newer, and `git --version`, `gh --version` and, where you installed it, `docker info` answer.
 

@@ -22,11 +22,10 @@ Any agent starts at tens of thousands of tokens, and a builder adds a worktree, 
 - **A small follow-up** (a check, a question, a tweak outside the PR's fixes): a fresh agent with a short brief, never the finished one resumed. Message a builder only to continue its own PR: review fixes, or a refresh `nh refresh` can't do. A builder that can't be woken: start a fresh one from the PR and the note.
 
 ## Tests in a brief, a review or a message
-A local full run takes most of an hour where CI takes minutes, so never ask for one:
-- a brief asks for the nearest tests for what the builder changed, run with what is already installed (no app install or container for a check CI covers), then CI on the ready PR as the full proof. Never ask for test counts "before, after, new" or a baseline run: they push a full run;
+Leave the suite to CI except as `merge.md` requires. Never ask for baselines or before-and-after counts.
+- Ask for the nearest tests only. Instructions alone need only their mapped text check, if any. On Windows and macOS use `nh test <test modules>` for Python unittest (starts Docker Desktop), `--local` for one quick class or OS-only tests. For other repos use `nh test` if the map selects the nearest checks, otherwise the repo's command for those files.
 - a reviewer runs no tests: CI's result on the sha and the builder's `Ready @ <sha>` comment are the proof. Told to check a fix, it may run that fix's nearest tests;
-- a refresh or review-fix message says "re-run the nearest tests", never "run all the tests";
-- the only local full run is the map's full-run row (a change to what CI runs) or CI that can't run (`merge.md`).
+- a refresh or review-fix message says "re-run the nearest tests", never "run all the tests".
 
 ## Reading what comes back
 - Its claims are marked **checked** (with how) or **inferred** (from what). Relay an inferred claim as inferred, or check it first with one command.
