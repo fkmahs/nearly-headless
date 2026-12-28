@@ -813,7 +813,7 @@ def hook_check() -> list[dict]:
         found.append({"ok": bool(hook_installed(spec)), "check": what})
     if codex_dir().is_dir():
         found.append({"ok": bool(hook_installed(CODEX_RECALL, "Codex")),
-                      "check": "Codex: nh recall --codex is installed for start, resume and compaction"})
+                      "check": "Codex: nh recall --codex is installed. Each recorded T3 supervisor must load its list once with nh recall <repo> <list>"})
         found.append({"ok": bool(hook_installed(MERGE_GUARD, "Codex")),
                       "check": "Codex: gh pr merge and apps' own merge tools are refused on the repos nh manages (nh merge-guard hook)"})
     return found

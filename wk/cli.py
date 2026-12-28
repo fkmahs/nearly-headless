@@ -727,6 +727,21 @@ def _hours(args, s, cwd):
     return result, "\n".join(lines + [f"Total: {sum(x['total'] for x in result):g}h"])
 
 
+def _codex_link(where: Path, session: str) -> Path:
+    from uuid import UUID
+    return where.parent / "codex-chats" / str(UUID(session))
+
+
+def _remember_chat(where: Path) -> None:
+    """Only the shell gets T3's per-chat environment. Keep sessions separate even on a shared app server."""
+    session, thread = os.getenv("CODEX_THREAD_ID"), os.getenv("T3CODE_THREAD_ID")
+    if session and thread:
+        try:
+            core.atomic_text(_codex_link(where, session), thread)
+        except (ValueError, OSError):
+            pass  # remembering a chat must never break a list command
+
+
 def _recall(args, cwd) -> int:
     """Run by a chat hook at session start, so it must never fail it: no daily update, and any error prints
     nothing and still exits 0. A subagent (a builder) gets nothing: its brief is its memory."""
@@ -738,22 +753,21 @@ def _recall(args, cwd) -> int:
         if not isinstance(hook, dict) or hook.get("agent_id"):
             return 0
         ids = [str(hook.get("session_id") or ""), os.environ.get("CLAUDE_CODE_HOST_SESSION_ID", "")]
+        where = settings.path(args.settings)
         thread = os.environ.get("T3CODE_THREAD_ID", "")
         source = str(hook.get("source") or "")
         if args.codex:
             # Codex routes helpers to SubagentStart. SessionStart has no turn metadata in 0.180.
+            thread = _codex_link(where, ids[0]).read_text(encoding="utf-8")
             if (not thread or hook.get("hook_event_name") != "SessionStart"
                     or source not in ("startup", "resume", "compact") or hook.get("parent_turn_id")
                     or hook.get("turn_trigger") not in (None, "user", "agent")):
                 return 0
             ids = []  # only a recorded T3 link, never a Claude session or a nearby repo
         here = Path(hook["cwd"]).resolve() if hook.get("cwd") else cwd
-        text = work.recall(settings.load(settings.path(args.settings)), ids, here, source, thread,
-                           supervisor_only=args.codex)
+        text = work.recall(settings.load(where), ids, here, source, thread,
+                           codex=args.codex)
         if text and args.codex:
-            # Codex spills context above 2,500 estimated tokens (four UTF-8 bytes each) to disk.
-            if len(text.encode()) > 10_000:
-                text = text.encode()[:9997].decode(errors="ignore") + "…"
             print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}))
         elif text:
             print(text)
@@ -925,6 +939,7 @@ def main(argv: list[str] | None = None) -> int:
         if c == "recall":
             from . import work
             print(work.recall_named(s, args.repo, args.product))
+            _remember_chat(where)
             return 0
         if c not in ("setup", "update"):
             updated = upkeep.auto_update(where, s)
@@ -1014,6 +1029,8 @@ def main(argv: list[str] | None = None) -> int:
                   else _browser(args, s) if c == "browser"
                   else _login(args, s, where) if c == "login"
                   else _status(s) if c == "status" else _hours(args, s, cwd))
+        if c == "product" and args.action == "set" and args.supervisor:
+            _remember_chat(where)
         if isinstance(result, tuple):  # (data, text): text unless --json
             data, text = result
             print(json.dumps(data, indent=2, ensure_ascii=False) if args.json else text)

@@ -1053,28 +1053,36 @@ def _render(why: str, lists: list[dict], todo_notes: bool = True, keep: int | No
     return "\n".join(out)
 
 
-def _capped(why: str, lists: list[dict]) -> str:
+def _capped(why: str, lists: list[dict], *, codex: bool = False) -> str:
     """The whole block when it fits RECALL_CAP; else to-do pieces lose their note lines, then the least important
     pieces and to-fix lines (_importance) are counted instead of shown; questions and standing orders too long even
     then are pointed to, so each list's about and role are never cut."""
+    # Codex spills text above 2,500 estimated tokens (four UTF-8 bytes each).
+    def fits(text):
+        return len(text) <= RECALL_CAP and (not codex or len(text.encode()) <= 10_000)
+
     for long in (True, False):
         text = _render(why, lists, long=long)
         for keep in range(sum(len(x["pieces"]) + len(x["fixes"]) for x in lists), -1, -1):
-            if len(text) <= RECALL_CAP:
+            if fits(text):
                 return text
             text = _render(why, lists, False, keep, long)
-        if len(text) <= RECALL_CAP:
+        if fits(text):
             return text
-    return text if len(text) <= RECALL_CAP else text[:RECALL_CAP - 1] + "…"  # only with many lists
+    # Only with many lists. Standing orders have already been replaced by pointers.
+    text = text[:RECALL_CAP - 1]
+    if codex:
+        text = text.encode()[:9997].decode(errors="ignore")
+    return text + "…"
 
 
-def _recall_block(s: dict, mine: list, source: str = "") -> str:
+def _recall_block(s: dict, mine: list, source: str = "", *, codex: bool = False) -> str:
     try:
         owner = settings.approver(s)
     except KitError:
         owner = ""
     prs, deadline = {}, time.monotonic() + GH_WAIT
-    return _capped(WHY.get(source, ""), [_recall_list(s, r, p, f, owner, prs, deadline) for r, p, f in mine])
+    return _capped(WHY.get(source, ""), [_recall_list(s, r, p, f, owner, prs, deadline) for r, p, f in mine], codex=codex)
 
 
 def recall_named(s: dict, repo: str, product: str | None) -> str:
@@ -1089,7 +1097,7 @@ def recall_named(s: dict, repo: str, product: str | None) -> str:
 
 
 def recall(s: dict, ids: list[str], cwd: Path, source: str = "", thread: str = "",
-           *, supervisor_only: bool = False) -> str:
+           *, codex: bool = False) -> str:
     """What a supervisor chat reads when it starts or resumes and after its context is compacted or cleared (`source`,
     from the chat hook), short enough not to flood it. A list whose recorded supervisor link names one of `ids` (this
     chat's session ids) is shown: questions for the owner, pieces being built or ready (builder, branch, PR state and
@@ -1124,8 +1132,8 @@ def recall(s: dict, ids: list[str], cwd: Path, source: str = "", thread: str = "
             elif in_repo:
                 here.append((r, product, fields))
     if mine:
-        return _recall_block(s, mine, source)
-    if supervisor_only or source in ("startup", "resume"):
+        return _recall_block(s, mine, source, codex=codex)
+    if codex or source in ("startup", "resume"):
         return ""
     lines = []
     for r, product, _ in here:

@@ -585,8 +585,15 @@ class Work(unittest.TestCase):
         def run(**extra):
             return self.recall(hook | extra, codex=True)
 
-        with mock.patch.dict(os.environ, T3CODE_THREAD_ID="thread:12345678"):
+        other = "019af110-0db3-7000-8000-000000000002"
+        with mock.patch.dict(os.environ):
+            os.environ.pop("T3CODE_THREAD_ID", None)
+            for session, thread in ((hook["session_id"], "thread:12345678"), (other, "thread:12345678:child")):
+                with mock.patch.dict(os.environ, CODEX_THREAD_ID=session, T3CODE_THREAD_ID=thread):
+                    self.assertEqual(run(session_id=session), (0, ""))  # ignore any server-wide ID
+                    self.assertEqual(self.wk("recall", "acme", "reports")[0], 0)
             for source in ("startup", "resume", "compact"):
+                self.assertEqual(run(session_id=other, source=source), (0, ""))
                 code, out = run(source=source)
                 self.assertEqual(code, 0)
                 result = json.loads(out)["hookSpecificOutput"]
@@ -597,13 +604,17 @@ class Work(unittest.TestCase):
             for extra in ({"source": "fork"}, {"source": "clear"}, {"agent_id": "child"},
                           {"hook_event_name": "SubagentStart"}, {"turn_trigger": "agent", "parent_turn_id": "parent"}):
                 self.assertEqual(run(**extra), (0, ""))
-            with mock.patch.object(work, "recall", return_value="界" * 4000):
+            with mock.patch.object(work, "_read_orders", return_value=["\U0001f7e2" * 2600]):
                 text = json.loads(run()[1])["hookSpecificOutput"]["additionalContext"]
                 self.assertLessEqual(len(text.encode()), 10_000)
-                self.assertTrue(text.endswith("…"))
-        for thread in ("", "thread:12345678:child"):
-            with mock.patch.dict(os.environ, T3CODE_THREAD_ID=thread):
-                self.assertEqual(run(), (0, ""))
+                self.assertNotIn("\U0001f7e2", text)
+                self.assertIn("nh order list acme reports", text)
+            # A new supervisor takes over without first reading the list.
+            new = "019af110-0db3-7000-8000-000000000003"
+            with mock.patch.dict(os.environ, CODEX_THREAD_ID=new, T3CODE_THREAD_ID="thread:new"):
+                self.wk("product", "set", "acme", "reports", "--supervisor", "t3-thread://v2/env/thread%3Anew")
+            self.assertIn("Report summary", run(session_id=new)[1])
+            self.assertEqual(run(), (0, ""))
 
     def test_a_supervisor_gets_its_list_back_after_compaction(self):
         link = "claude://claude.ai/epitaxy/local_aaaa1111-2222"
