@@ -12,11 +12,11 @@ Use T3 `delegate_task` on the same laptop with the other provider. Give exact st
 
 ## Blocking pop-ups
 
-If Claude in Chrome reports an open alert, confirm or prompt, or the page stops responding and a pop-up is likely, Claude hands only the pop-up to Codex computer use without asking the owner. Name the browser window and tab, expected text if known, and button to press.
+If Claude in Chrome reports an open alert, confirm or prompt, or the page stops responding and a pop-up is likely, Claude hands only the pop-up to Codex computer use without asking the owner. Name the browser window and tab, the expected text and the button to press. If you don't know the text, ask Codex only to read it and report the text and buttons; then decide and hand off again.
 
-- For a deletion, send, submission, payment or loss of unsaved work, quote the owner's approval for that action in the handoff. Without it, stop.
+- For any write, including a deletion, send, submission or payment, or loss of unsaved work, quote the owner's approval for that action in the handoff. Without it, press nothing and ask for it.
 - Never hand off passwords, codes, sign-in, CAPTCHAs or browser, system or app permission prompts.
-- Codex reads the text and presses only the named button, only if the text fits Claude's description. Otherwise press nothing and let Claude decide. Report the exact text and what you pressed, if anything, then stop.
+- Codex reads the text and presses only the named button, only if the text fits Claude's description and needs no approval the handoff lacks. Otherwise press nothing and let Claude decide. Report the exact text and what you pressed, if anything, then stop.
 - Claude checks the page and continues in the same tab.
 
 At “Leave site?” Claude's navigation stops on its own. No handoff. Never force navigation without the owner's approval.
