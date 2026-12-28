@@ -463,7 +463,7 @@ function openPiece(x) {
     `<span class="pill ${st[1]}">${esc(st[0])}${waited(x.qs) ? " · " + waited(x.qs).replace("waiting ", "") : ""}</span>` + (x.idle_hours ? `<span class="pill p-bad">No activity for ${esc(x.idle_hours)}h</span>` : "") +
     (pieceBranch(x) ? `<span class="pill p-todo">Branch ${esc(pieceBranch(x))}</span>` : "") +
     (x.pr ? (x.pr_info ? link(x.pr_info.url, "Open PR #" + prNum(x.pr), "pill p-build") : `<span class="pill p-todo">PR #${esc(prNum(x.pr))}</span>`) : "") +
-    (String(x.chat).startsWith("agent") ? `<span class="pill p-sup">Builder runs inside the supervisor</span>` : x.chat ? link(x.chat, "Open builder chat", "pill p-sup") : "") + supLink(l),
+    (/^(agent|t3):/.test(x.chat) ? `<span class="pill p-sup">Builder runs inside the supervisor</span>` : x.chat ? link(x.chat, "Open builder chat", "pill p-sup") : "") + supLink(l),
     x.qs.map(q => qCard(q)).join("") + (x.latest ? `<div class="box"><b>Where it stands:</b> ${esc(x.latest)}</div>` : "") +
     (x.note_text ? md(x.note_text.replace(/^#\s+[^\n]*\n/, "")) : `<p class="empty">No note yet.</p>`));
 }

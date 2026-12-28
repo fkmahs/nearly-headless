@@ -2,8 +2,8 @@
 
 ## Before the yes: review by what the change does, two rounds at most
 Review by what a change does, not its file type. Anything that changes what agents or code do (skills, hooks, code, tests, settings, workflows) is reviewed, each round by a fresh read-only subagent (not a fork; it posts nothing):
-1. Round 1: a fresh **Opus** reviewer (`model: "opus"`), given only the PR link, sha and repo, reviews the full PR (reading it; tests as `brief.md` says) and reports blockers (breaks behaviour, loses or exposes data, skips the owner's yes, contradicts the PR's goal) and at most 3 should-fix; no nits. Message the builder the blockers and cheap should-fixes.
-2. Round 2: a fresh **Sonnet** reviewer (`model: "sonnet"`), given only the fix diff (`git diff <round-1 sha> <new sha>`) and the round-1 findings, checks it resolves them. With nothing to fix after round 1, round 2 reviews the full PR. Never resume the round-1 reviewer.
+1. Round 1 uses **Opus** for a Codex build or **Codex** for a Claude build. Give only the PR link, sha and repo. Review the full PR per `brief.md`. Report blockers (broken behaviour, data loss or exposure, bypassed approval, missed goal) and up to three should-fixes. Skip nits. Send blockers and cheap fixes to the builder.
+2. Round 2 uses **Sonnet**. Give only the first findings and `git diff <round-1 sha> <new sha>` to verify fixes. If nothing needed fixing, review the full PR.
 3. Never more than two rounds: after round 2, check any last fix yourself; anything left is a risk in the approval request.
 
 Only a pure typo or wording fix that changes no behaviour skips review, and the skip is posted on the PR in one line (`Review skipped: wording only, no behaviour change`). A skill's wording is behaviour: it changes what agents do. Shas that only merge main or bump the version need no new review. Name each reviewer's model on the PR with its findings and their handling.
