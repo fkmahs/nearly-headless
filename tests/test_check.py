@@ -88,10 +88,13 @@ class Check(unittest.TestCase):
         return sorted((p["item"], p["kind"]) for p in found)
 
     def test_note_shape(self):
-        self.assertEqual(check.note_shape(NOTE, "P1"), [])
-        self.assertEqual(work.latest(NOTE), "waiting")
+        self.assertEqual(check.note_shape(NOTE), [])
+        dated = NOTE.replace("Don't", "Don’t").replace("·", "-").replace("Decided:** none", "Decided:**\n- 2026-01-01: agreed")
+        self.assertEqual(work.latest(dated), "waiting")
+        updates = dated + "- 2026-01-02: earlier\n" * 4 + "- 2026-01-03: latest\n"
+        self.assertEqual(work.latest(updates), "waiting · Update: 2026-01-03: latest")
+        self.assertEqual(check.note_shape(updates, active=True), [])
         for text, reason in [
-            (NOTE.replace("P1", "P2"), "start with"),
             (NOTE.replace("**Goal:**", ""), "missing Goal"),
             (NOTE + "**Now:** again", "repeated Now"),
             (NOTE.replace("start", "\n- 2026-01-01: update"), "empty Next"),
@@ -99,7 +102,7 @@ class Check(unittest.TestCase):
             (NOTE + "word " * 350, "350 maximum"),
         ]:
             with self.subTest(reason=reason):
-                self.assertIn(reason, ", ".join(check.note_shape(text, "P1")))
+                self.assertIn(reason, ", ".join(check.note_shape(text)))
 
     def test_only_start_and_rewrite_require_a_handoff(self):
         path = self.app / ".work/reports/notes/P1.md"
@@ -166,7 +169,7 @@ class Check(unittest.TestCase):
         self.assertEqual([(p["item"], p["what"]) for p in self.found()], [("P1", "has no note")])
         note.write_text("# P1 · x\n\n- 2026-10-01: started\n" + "z" * 9000 + "\n", encoding="utf-8")
         whats = [p["what"] for p in self.found()]
-        self.assertIn("missing Goal", " ".join(whats))
+        self.assertIn("note: not in the note shape", whats)
         self.assertTrue(any(w.startswith("note is 8 KB") or w.startswith("note is 9 KB") for w in whats), whats)
 
     def test_pieces_against_github(self):

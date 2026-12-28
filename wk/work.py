@@ -357,19 +357,27 @@ def strip_date(line: str, day: str = "") -> str:
 
 
 NOTE_LABELS = ("Goal", "Done when", "Now", "Decided", "Where", "Don't", "Next")
-LABEL = re.compile(r"(?m)^\*\*(" + "|".join(NOTE_LABELS) + r"):\*\*")
+LABEL = re.compile(r"(?m)^\*\*(" + "|".join(NOTE_LABELS).replace("'", "['’]") + r"):\*\*")
 
 
-def note_parts(text: str) -> list[tuple[str, str]]:
-    """Keep repeated labels for the checker. Dated updates don't fill an empty section."""
-    body = "\n".join(line for line in text.splitlines() if not DATED.match(line))
-    parts = LABEL.split(body)
-    return [(key, value.strip()) for key, value in zip(parts[1::2], parts[2::2])]
+def note_parts(text: str) -> tuple[list[tuple[str, str]], list[str]]:
+    """Keep repeated labels. Only dates after Next are updates, except in legacy notes."""
+    fields = LABEL.split(text)
+    parts, updates = [], []
+    for key, value in zip(fields[1::2], fields[2::2]):
+        if key == "Next":
+            lines = value.splitlines()
+            updates = [x[2:] for x in lines if DATED.match(x)]
+            value = "\n".join(x for x in lines if not DATED.match(x))
+        parts.append((key.replace("’", "'"), value.strip()))
+    if not parts:
+        updates = [x[2:] for x in text.splitlines() if DATED.match(x)]
+    return parts, updates
 
 
 def _require_note(r: Repo, product: str, row: dict, text: str) -> None:
     from . import check
-    if problems := check.note_shape(text, row["id"]):
+    if problems := check.note_shape(text):
         blank = "\n".join(f"**{label}:**" for label in NOTE_LABELS)
         raise KitError(f"{row['id']} note: {', '.join(problems)}. Fill in this note and save it with "
                        f"nh piece note {r.name} {product} {row['id']} --file <note.md>:\n"
@@ -435,9 +443,12 @@ def note(r: Repo, product: str, pid: str, add: str = "", text: str | None = None
 
 
 def latest(note_text: str) -> str:
-    """The note's newest dated line, otherwise its current status."""
-    lines = [x[2:] for x in note_text.splitlines() if DATED.match(x)]
-    return lines[-1] if lines else " ".join(dict(note_parts(note_text)).get("Now", "").split())
+    """Current status, followed by the latest update when present."""
+    parts, updates = note_parts(note_text)
+    now = " ".join(dict(parts).get("Now", "").split())
+    if not updates:
+        return now
+    return f"{now} · Update: {updates[-1]}" if now else updates[-1]
 
 
 # ---------------------------------------------------------------- questions
@@ -918,10 +929,11 @@ def _decisions(text: str, name: str) -> list[str]:
     """The note's decisions followed by dated updates, oldest first: "- <date>: <name>: ..." (a typed
     "(<date>)" before the name allowed) and wk's own "Owner answered Q<n> (...): ..." lines."""
     who = re.escape(name) + ":|" if name else ""
-    mark = re.compile(r"^- \d{4}-\d{2}-\d{2}: (?:\(\d{4}-\d{2}-\d{2}\) )?(?:" + who + r"Owner answered Q\d+ )")
-    decided = " ".join(dict(note_parts(text)).get("Decided", "").split())
+    mark = re.compile(r"^\d{4}-\d{2}-\d{2}: (?:\(\d{4}-\d{2}-\d{2}\) )?(?:" + who + r"Owner answered Q\d+ )")
+    parts, updates = note_parts(text)
+    decided = " ".join(dict(parts).get("Decided", "").split())
     return ([decided] if decided and decided.lower() != "none" else []) + [
-        x[2:] for x in text.splitlines() if mark.match(x)]
+        x for x in updates if mark.match(x)]
 
 
 def _recall_list(s: dict, r: Repo, product: str, fields: dict, owner: str, prs: dict, deadline: float) -> dict:
@@ -947,7 +959,7 @@ def _recall_list(s: dict, r: Repo, product: str, fields: dict, owner: str, prs: 
                 + (f" · PR {n}" + ("" if known is None else
                                    f" ({_pr_state(known[n], r.top) if n in known else 'unknown'})") if n else ""))
         notes = [f"  latest: {_short(last)}"] if last else []
-        notes += [f"  decided: {_short(t)}" for t in [t for t in _decisions(text, owner) if t != last][-2:]]
+        notes += [f"  decided: {_short(t)}" for t in [t for t in _decisions(text, owner) if not last.endswith(t)][-2:]]
         pieces.append({"todo": x["state"] == "todo", "head": head, "notes": notes, "branch": x["branch"]})
     branches = {p["branch"] for p in pieces if p["branch"]}
     try:

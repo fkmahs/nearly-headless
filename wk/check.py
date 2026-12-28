@@ -240,13 +240,15 @@ def name_problems(name: str) -> list[str]:
     return why
 
 
-def note_shape(text: str, pid: str) -> list[str]:
+def note_shape(text: str, *, active: bool = False) -> list[str]:
     """Structural checks only. The supervisor judges the content."""
     problems = []
-    if not re.match(rf"# {re.escape(pid)} · [^\s]", text.lstrip("\ufeff")):
-        problems.append(f"start with # {pid} · Name")
-    parts = work.note_parts(text)
+    parts, updates = work.note_parts(text)
     labels = [label for label, _ in parts]
+    if active and len(set(labels)) < 4:
+        return ["not in the note shape"]
+    if active and len(updates) > 5:
+        problems.append("fold the dated lines into the sections")
     previous = -1
     for label in work.NOTE_LABELS:
         if label not in labels:
@@ -638,10 +640,7 @@ def _pieces(name: str, product: str, r: work.Repo, facts: dict, today: date) -> 
                 f"ask the owner: start it, park it (nh piece note {name} {product} {pid} --add \"Parked: <why>\") or "
                 f"drop it ({set_} {pid} --state dropped)")
         if st in ("building", "ready"):
-            problems = note_shape(text, pid)
-            if len(_log(text.splitlines())) > 5:
-                problems.append("fold the dated lines into the sections")
-            if problems:
+            if problems := note_shape(text, active=True):
                 add("note", pid, "note: " + ", ".join(problems),
                     f"nh piece note {name} {product} {pid} --file <note.md>")
         for what in _note_problems(text, today):
@@ -652,7 +651,7 @@ def _pieces(name: str, product: str, r: work.Repo, facts: dict, today: date) -> 
                 else f"nh check {name} {product} --fix-dates")
         if len(text.encode("utf-8")) > NOTE_BYTES:
             add("note", pid, f"note is {len(text.encode('utf-8')) // 1024} KB (over {NOTE_BYTES // 1024})",
-                f"rewrite it to the brief, outcome, decisions and links: nh piece note {name} {product} {pid} --file <note>")
+                f"rewrite it in the seven note sections: nh piece note {name} {product} {pid} --file <note>")
     # questions
     by_id = {x["id"].upper(): x for x in rows}
     for q in work._read_questions(d / "questions.md"):

@@ -197,7 +197,7 @@ class Work(unittest.TestCase):
         status = json.loads(self.wk("--json", "status")[1])
         row = next(p for p in status if p["product"] == "reports")["open"][0]
         self.assertTrue(row["note"].endswith("reports/notes/P1.md"))
-        self.assertRegex(row["latest"], r"^\d{4}-\d{2}-\d{2}: Owner chose 30/60/90 bands$")
+        self.assertRegex(row["latest"], r"^waiting · Update: \d{4}-\d{2}-\d{2}: Owner chose 30/60/90 bands$")
         self.assertEqual(self.wk("piece", "note", "acme", "reports", "P9", "--add", "x")[0], 2)  # no such piece
         self.assertEqual(self.wk("piece", "note", "acme", "reports", "P1", "--add", "  ")[0], 2)  # nothing to add
 
@@ -827,7 +827,8 @@ class Work(unittest.TestCase):
             out = self.recall(hook)[1]
         lines = out.splitlines()
         self.assertIn("To fix (yours, unless marked; nh check acme reports for all):", lines)
-        self.assertEqual([x.split(":")[0] for x in lines if "missing Goal" in x], ["- P1"])
+        self.assertEqual([x for x in lines if "not in the note shape" in x],
+                         ["- P1: note: not in the note shape. Fix: nh piece note acme reports P1 --file <note.md>"])
         fix = [x for x in lines if x.startswith("- P3: name has") or "(needs the owner's yes)" in x]
         self.assertEqual(len(fix), 3, out)  # P3's name; P2 untouched for a month and the billing file, the owner's
         self.assertTrue(any(x.startswith("- P2 (needs the owner's yes): has been a to-do") for x in fix), out)
