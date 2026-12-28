@@ -180,7 +180,8 @@ def where(top: Path, local: bool = False, platform: str = sys.platform, which=sh
     if platform.startswith("linux"):
         return None, ""
     if local:
-        return None, "nh test: running here (--local)"
+        return None, ("nh test: running here (--local). Use this only for one quick test class. "
+                      "For faster module runs, omit --local to use Docker.")
     found = image_file(top)
     if not found:
         return None, (f"nh test: running here: this repo has no {DOCKERFILE} and isn't Node or Python (the kit's "

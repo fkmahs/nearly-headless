@@ -1,3 +1,3 @@
 """nearly-headless: the orchestration layer. Run as `wk` (bin/) or `python -m wk`."""
 
-__version__ = "1.89.0"
+__version__ = "1.90.0"

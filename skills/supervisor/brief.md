@@ -2,6 +2,8 @@
 
 Start it when work on the piece starts, not before: the Agent tool, in the background, with `isolation: "worktree"`, told to invoke the `builder` skill and follow it. Then `nh piece set <repo> <product> <id> --chat agent:<the name the Agent tool gives it>`.
 
+When you need chat history, start with the last few messages (`t3_thread_read` with `limit: 5` in T3 Code, the file's tail elsewhere). Read further only if needed.
+
 The brief, sized to the piece:
 - the product's **standing orders, verbatim** (`nh order list`);
 - **goal** and why, in the owner's words; for a public repo (`public = true` in the settings), only the generic what and why: no client, employer, people or piece numbers, since the builder's public text follows the brief. The private reason stays in the list note;
@@ -22,11 +24,11 @@ Any agent starts at tens of thousands of tokens, and a builder adds a worktree, 
 - **A small follow-up** (a check, a question, a tweak outside the PR's fixes): a fresh agent with a short brief, never the finished one resumed. Message a builder only to continue its own PR: review fixes, or a refresh `nh refresh` can't do. A builder that can't be woken: start a fresh one from the PR and the note.
 
 ## Tests in a brief, a review or a message
-A local full run takes most of an hour where CI takes minutes, so never ask for one:
-- a brief asks for the nearest tests for what the builder changed, run with what is already installed (no app install or container for a check CI covers), then CI on the ready PR as the full proof. Never ask for test counts "before, after, new" or a baseline run: they push a full run;
+GitHub CI runs the whole suite. Never ask for it locally, for a baseline or for before-and-after counts.
+- For instructions alone, skip local tests. Otherwise ask for only the nearest tests. On Windows and macOS use `nh test <test modules>` (starts Docker Desktop as needed). Reserve `--local` for one quick test class. On Linux run directly.
 - a reviewer runs no tests: CI's result on the sha and the builder's `Ready @ <sha>` comment are the proof. Told to check a fix, it may run that fix's nearest tests;
 - a refresh or review-fix message says "re-run the nearest tests", never "run all the tests";
-- the only local full run is the map's full-run row (a change to what CI runs) or CI that can't run (`merge.md`).
+- If CI can't run or the change affects what CI runs, follow `merge.md`.
 
 ## Reading what comes back
 - Its claims are marked **checked** (with how) or **inferred** (from what). Relay an inferred claim as inferred, or check it first with one command.

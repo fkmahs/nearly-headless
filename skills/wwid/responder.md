@@ -24,7 +24,7 @@ When a chat is waiting on one of these, WWID doesn't stop the chat. It tells the
 ## Replying to a waiting chat
 
 1. **Only reply to a real stop.** The worker's last turn must be a question to the owner or a stop waiting for them. If it is mid-step or about to ask, leave it.
-2. **Catch up.** Read the ticket (request, Decisions, boundaries, mode), the chat's recent turns, and what the owner last said in it. Look in Decisions for a **standing approval** in the owner's own words that covers this exact kind of step. If one does, pass it on with the quote, even for a gated step, and never stretch it to a different kind of step.
+2. **Catch up.** Read the ticket (request, Decisions, boundaries, mode), then the last few messages (`t3_thread_read` with `limit: 5` in T3 Code, the file's tail elsewhere). Read further only if needed, including to find the owner's last message. Look in Decisions for a **standing approval** in the owner's own words that covers this exact kind of step. If one does, pass it on with the quote, even for a gated step, and never stretch it to a different kind of step.
 3. **Make the call.** Answer the question the way the owner would, or tell the worker what to do next. If the worker is only asking permission to continue within the ticket, say yes, unless the step is a hard gate.
 4. **Write it in the stand-in voice:**
 

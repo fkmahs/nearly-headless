@@ -416,7 +416,11 @@ class Where(unittest.TestCase):
 
     def test_local_forces_here_and_linux_changes_nothing(self):
         docker = FakeDocker(running=False)  # Docker off: neither starts it
-        self.assertEqual(self.where(docker, local=True)[0], (None, "nh test: running here (--local)"))
+        for platform in ("win32", "darwin"):
+            (tag, why), _ = self.where(docker, platform=platform, local=True)
+            self.assertIsNone(tag)
+            self.assertIn("one quick test class", why)
+            self.assertIn("Docker", why)
         self.assertEqual(self.where(docker, platform="linux")[0], (None, ""))
         self.assertEqual(docker.calls, [])
 
