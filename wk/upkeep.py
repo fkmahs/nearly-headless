@@ -7,8 +7,8 @@ setup   writes this laptop's settings file (if it has none; else adds any --repo
         hook that gives a supervisor its list when a chat starts or resumes and after its memory is compacted or cleared
         (`nh recall`), the hook
         that holds a supervisor's reply to the format (`nh reply-check`, off until the settings file lists the parts)
-        and the one that names those parts before each turn (`nh reply-check --remind`), the one that refuses a merge
-        outside nh merge (`nh merge-guard`, for Codex too), the one that reminds a chat to keep the browser it
+        and the one that names those parts before each turn (`nh reply-check --remind`), the one that sends an
+        agent's gh pr merge, or an app's merge tool, to nh merge (`nh merge-guard`, for Codex too), the one that reminds a chat to keep the browser it
         picked (`nh browser-guard`),
         and an earlier auto-compact window, so long chats re-read less each turn; and, in every repo it lists, git's
         local exclude list of files that never go to GitHub (keepout.py), and its separate list checkout's
@@ -178,7 +178,7 @@ RECALL_START = ("SessionStart", "startup", "recall")  # and when a chat starts, 
 RECALL_RESUME = ("SessionStart", "resume", "recall")  # and when the owner resumes a chat
 REPLY = ("Stop", None, "reply-check")           # holds a supervisor's reply to the format; off until configured
 REMIND = ("UserPromptSubmit", None, "reply-check --remind")  # names those parts before each turn; off the same way
-MERGE_GUARD = ("PreToolUse", "^(Bash|PowerShell|mcp__.*(pull_request_merge|merge_pull_request))$", "merge-guard")  # refuses a merge outside nh merge
+MERGE_GUARD = ("PreToolUse", "^(Bash|PowerShell|mcp__.*(pull_request_merge|merge_pull_request))$", "merge-guard")  # sends gh pr merge, or an app's merge tool, to nh merge
 OLD_MATCHERS = {MERGE_GUARD: ("Bash|PowerShell",)}  # what earlier releases installed a hook under: replaced, never doubled
 BROWSER_GUARD = ("PreToolUse", r"mcp__.*__(select_browser|list_connected_browsers)", "browser-guard")  # list browsers only to find one
 HOOKS = (RECALL_START, RECALL_RESUME, RECALL, RECALL_CLEAR, REMIND, MERGE_GUARD, BROWSER_GUARD, REPLY)  # every hook setup installs, in a chat's order

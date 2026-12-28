@@ -95,7 +95,8 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--release", default="", help="the tag to release, e.g. v1.2.3 (repos that release by tag)")
     s.add_argument("--dry-run", action="store_true", help="print the steps without doing any of them")
 
-    sub.add_parser("merge-guard", help="Refuses a merge outside nh merge (run by a Claude and a Codex hook)",
+    sub.add_parser("merge-guard", help="Sends gh pr merge, or an app's merge tool, to nh merge (run by a "
+                                        "Claude and a Codex hook)",
                    description="Claude Code and Codex run it before each shell or merge-tool call, passing the call as "
                                "JSON on stdin. In any chat or subagent, gh pr merge or an app's own merge tool on a "
                                "repo in the settings (or the kit, or a repo it can't tell) is refused with a pointer "

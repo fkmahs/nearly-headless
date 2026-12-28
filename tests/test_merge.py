@@ -439,9 +439,12 @@ class Guard(unittest.TestCase):
                         "echo 5 | xargs -I{} gh pr merge {}", "gh pr -R acme/app merge 5", "f() { gh pr merge 5; }; f",
                         "bash <<EOF\ngh pr merge 5\nEOF", "cat > $S/m.sh <<'EOF'\ngh pr merge $1\nEOF\nsh $S/m.sh 5",
                         "cat <<EOF > m.sh\ngh pr merge 5\nEOF\nchmod +x m.sh && ./m.sh", "bash -c \"bash -c 'gh pr merge 5'\"", "echo it's; gh pr merge 5",
+                        "echo 'gh pr merge 5' | sh", "printf 'gh pr merge 5\\n' | bash -s", "echo gh pr merge 5 | sudo bash",
+                        'bash <<< "gh pr merge 5"', 'bash <<<"gh pr merge 5"',
+                        "gh pr create --title 'a b' --body \"$(bash <<'EOF'\ngh pr merge 5\nEOF\n)\"",
                         '"$(' * 40 + "; gh pr merge 5"):  # quotes that never close are read once
             self.assertIn('"deny"', self.run_hook(command), command)
-        for command in ("$out = gh pr merge 5 2>&1", "$out = (gh pr merge 5)", "5, 6 | ForEach-Object { gh pr merge $_ }",
+        for command in ("$out = gh pr merge 5 2>&1", "$out = (gh pr merge 5)", "'gh pr merge 5' | iex", "5, 6 | ForEach-Object { gh pr merge $_ }",
                         "foreach ($n in 5, 6) { gh pr merge $n }", 'try { gh pr merge 5 } catch { "no" }', 'iex "gh pr merge 5"',
                         'cd "C:\\"; gh pr merge 5'):
             self.assertIn('"deny"', self.run_hook(command, tool_name="PowerShell"), command)
@@ -464,6 +467,9 @@ class Guard(unittest.TestCase):
     def test_the_words_as_text_are_let_through(self):
         for command in ("cat > notes.md <<'EOF'\nThen run:\ngh pr merge 5\nEOF\ngh pr comment 5 -F notes.md; bash x.sh", "cat <<-EOF >> run.sh\n\tgh pr merge 5\n\tEOF",
                         "git commit -m \"$(cat <<'EOF'\nDon't run\ngh pr merge 5\nEOF\n)\"", "echo gh pr merge 5",
+                        "gh pr create --title 'Refuse bash -c merges' --body \"$(cat <<'EOF'\nNot\ngh pr merge 5\nEOF\n)\"",
+                        "echo 'gh pr merge 5' | tee notes.md", "echo 'gh pr merge 5' | bash lint.sh", "echo 'gh pr merge 5' || bash",
+                        "printf 'gh pr merge 5 -R else/lib\\n' | sh",
                         "# gh pr merge 5\nls", "gh pr comment 5 --body 'run; gh pr merge 5'", "ls # then gh pr merge 5",
                         "for f in *.md; do grep 'gh pr merge' $f; done", 'nh piece note P1 "(gh pr merge 5)"'):
             self.assertEqual(self.run_hook(command), "", command)

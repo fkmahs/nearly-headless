@@ -376,7 +376,7 @@ def _release(step: str, version: str, where: Path) -> str:
     return command_center(version, where=where)
 
 
-# ---------------------------------------------------------------- the PreToolUse hook: no merge outside nh merge
+# ---------------------------------------------------------------- the PreToolUse hook: gh pr merge and apps' merge tools go to nh merge
 
 ESCAPE = "NH_RAW_MERGE"  # written in the command itself (NH_RAW_MERGE=1 gh pr merge ...): let through, and logged
 _ESCAPED = re.compile(ESCAPE + r"""\s*=\s*['"]?1""")
@@ -434,8 +434,8 @@ def _cd(folder: Path | None, args: list[str]) -> Path | None:
 def _runs_heredoc(m: re.Match) -> bool:
     """A heredoc's text is run: it is fed to a shell, or written to a file the same command then runs."""
     line = m[1] + m[4]
-    if _SHELL_FED.search(line):
-        return True
+    if _SHELL_FED.search(re.sub(r"""'[^']*'|"[^"]*\"""", lambda q: "" if re.search(r"\s", q[0]) else q[0], line)):
+        return True  # a shell named in a quoted text (a title, a message) isn't one
     file = re.search(r">\s*[\"']?([^\s\"';|&]+)", line)
     name = file and re.escape(re.split(r"[\\/]", file[1])[-1])
     return bool(name and re.search(r"(?:^|[;&|]) *(?:(?:" + _SHELL_FED.pattern + r"|source|[.&]) +(?:-\w+ +)*)?"
@@ -469,8 +469,9 @@ def _merges(text: str, folder: Path | None, pwsh: bool = False) -> list[str | Pa
             address = next((m[1] for a in plain[2:] if (m := _PULL.fullmatch(a))), None)
             found.append(address or named or next((w[8:] for w in before if w.startswith("GH_REPO=")), None) or here)
 
-    def run(words: list[str], folder: Path | None) -> Path | None:
-        """Reads one command; the folder the next one runs in."""
+    def run(words: list[str], folder: Path | None, piped: list[str]) -> Path | None:
+        """Reads one command, and the text piped or fed (<<<) to it when it is a bare shell; the folder the next one
+        runs in."""
         here = folder
         for n, word in enumerate(words):
             name, args = re.split(r"[\\/]", word)[-1].lower().removesuffix(".exe"), words[n + 1:]
@@ -489,6 +490,10 @@ def _merges(text: str, folder: Path | None, pwsh: bool = False) -> list[str | Pa
                 for a in args:
                     if re.search(r"\s", a):
                         found.extend(_merges(a, here, name in _PWSH or pwsh and name in _EVAL))
+            if name in _SHELLS | _EVAL:
+                fed = args if any(a.startswith("<<<") for a in args) else piped if all(a[0:1] == "-" for a in args) else []
+                said = " ".join(fed[len(fed) > 1:]).replace("<<<", " ").replace("\\n", "\n")  # less its echo or printf
+                found.extend(_merges(said, here, name in _PWSH or pwsh))
             if name in _PWSH:
                 for flag, a in zip(args, args[1:]):
                     if _ENCODED.fullmatch(flag):
@@ -522,7 +527,7 @@ def _merges(text: str, folder: Path | None, pwsh: bool = False) -> list[str | Pa
 
     def scan(i: int, close: str, folder: Path | None) -> tuple[int, Path | None]:
         """Reads commands from i up to the closing sign; where it ended, and the folder by then."""
-        words, word = [], None
+        words, word, piped = [], None, []
         while True:
             c, after = text[i:i + 1], text[i + 1:i + 2]
             if c in ("'", '"') and i not in unclosed and (q := quoted(i, folder)):
@@ -541,7 +546,7 @@ def _merges(text: str, folder: Path | None, pwsh: bool = False) -> list[str | Pa
                 words, word, i = words + ([] if word is None else [word]), None, i + 1
                 if c in (" ", "\t"):
                     continue
-                folder, words = run(words, folder), []
+                folder, piped, words = run(words, folder, piped), words if c == "|" else [], []
                 if c in ("", close):
                     return i, folder
                 if c == "{":
