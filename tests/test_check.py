@@ -118,11 +118,74 @@ class Check(unittest.TestCase):
             self.assertEqual(hits[1]["item"], str(folder))
             self.assertIn("7 uncommitted files, newest changed 8 weeks ago", hits[1]["what"])
 
+    def test_nested_and_detached(self):
+        folder = self.app / "nested" / "folder"
+        sh(self.app, "worktree", "add", "--detach", str(folder))
+        sh(folder, "commit", "--allow-empty", "-m", "local")
+        with patch("wk.check.time.time", return_value=time.time() + 90000):
+            hits = [p for p in self.found() if p["kind"] == "unsaved"]
+            self.assertEqual(len(hits), 1)
+            self.assertIn("create a branch", hits[0]["fix"])
+
+    def test_replaced_directory(self):
+        folder = self.app / "old"
+        folder.mkdir()
+        (folder / "file").touch()
+        sh(self.app, "add", "old")
+        (folder / "file").unlink()
+        folder.rmdir()
+        folder.touch()
+        with patch("wk.check.time.time", return_value=time.time() + 90000):
+            self.assertTrue(any("uncommitted" in p["what"] for p in self.found()))
+
+    def merged_side(self):
+        self.wk("product", "add", "acme", "portal", "--line", "Portal")
+        self.rows(state="merged", branch="side", pr="5")
+        sh(self.app, "commit", "-am", "record merge")
+        sh(self.app, "push", "origin", "main")
+        folder = self.tmp / "side"
+        sh(self.app, "worktree", "add", "-b", "side", str(folder))
+        sh(folder, "commit", "--allow-empty", "-m", "change")
+        sh(folder, "push", "origin", "side")
+        sh(self.origin, "update-ref", "-d", "refs/heads/side")
+        self.prs = [{"number": 5, "state": "MERGED", "headRefName": "side",
+                     "headRefOid": sh(folder, "rev-parse", "HEAD")}]
+        return folder
+
+    def test_deleted_remote(self):
+        folder = self.merged_side()
+        sh(folder, "commit", "--allow-empty", "-m", "later")
+        sh(folder, "push", "origin", "side")
+        sh(self.origin, "update-ref", "-d", "refs/heads/side")
+        hit = next(p for p in self.found() if p["kind"] == "teardown")
+        self.assertIn("unpushed", hit["what"])
+        self.assertNotIn("delete", hit["fix"])
+
+    def test_squash(self):
+        folder = self.merged_side()
+        sh(folder, "update-ref", "-d", "refs/remotes/origin/side")
+        hit = next(p for p in self.found() if p["kind"] == "teardown")
+        self.assertNotIn("unpushed", hit["what"])
+        self.assertIn("squash", hit["fix"])
+
+    def test_unknown(self):
+        self.merged_side()
+        sh(self.app, "remote", "set-url", "origin", str(self.tmp / "missing"))
+        hit = next(p for p in self.found() if p["kind"] == "teardown")
+        self.assertIn("unknown", hit["what"])
+        self.assertNotIn("delete", hit["fix"])
+
+    def test_shared_warning(self):
+        folder = self.merged_side()
+        sh(folder, "commit", "--allow-empty", "-m", "later")
+        with patch("wk.check.time.time", return_value=time.time() + 90000):
+            self.assertFalse([p for p in self.found("portal") if p["kind"] == "unsaved"])
+
     def test_missing_folder_and_no_remote(self):
         folder = self.tmp / "gone"
         sh(self.app, "worktree", "add", "-b", "side", str(folder))
         folder.rename(self.tmp / "moved")
-        self.assertTrue(any("gone" in check.line(p) for p in self.found() if p["kind"] == "unsaved"))
+        self.assertTrue(any("git worktree prune" in p["fix"] for p in self.found() if p["kind"] == "unsaved"))
         sh(self.app, "remote", "remove", "origin")
         hits = [p for p in self.found() if p["kind"] == "unsaved"]
         self.assertEqual(len(hits), 1)

@@ -72,7 +72,7 @@ class Work(unittest.TestCase):
         for link in ("chat://second", ""):
             code, message = self.wk(*args, link)
             self.assertNotEqual(code, 0)
-            for word in ("reports", "chat://first", "--takeover"):
+            for word in ("reports", "chat://first", "--takeover", "ask the owner"):
                 self.assertIn(word, message)
         for link in ("chat://second", ""):
             self.assertEqual(self.wk(*args, link, "--takeover")[0], 0)
