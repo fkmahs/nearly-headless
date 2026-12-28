@@ -23,6 +23,7 @@ push. The rules a write can keep (name_problems, long_lines) live here once: nh 
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 import tomllib
@@ -333,17 +334,21 @@ def _local_work(top: Path, facts: dict, has_remote: bool | None) -> None:
             facts["worktrees"].add(branch)
             folders.append(folder)
         elif "detached" in fields:
+            folders.append(folder)
             detached[str(folder)] = fields["HEAD"]
     if has_remote is False:
         issues.append(("", "has no remote", "check where to back up this repo with the owner"))
         return
-    registered = set(folders) | {Path(path) for path in detached}
+    registered = set(folders)
     with ThreadPoolExecutor(max_workers=4) as pool:
         jobs = {folder: pool.submit(_dirty, folder, now, registered) for folder in folders}
         for folder, job in jobs.items():
             try:
                 if what := job.result():
-                    issues.append((str(folder), what, "review and commit the files, or ask the owner before deleting them"))
+                    fix = "review and commit the files, or ask the owner before deleting them"
+                    if str(folder) in detached:
+                        fix = "create a branch here, then " + fix
+                    issues.append((str(folder), what, fix))
             except (OSError, KitError) as exc:
                 fix = "check the folder and rerun nh check" if folder.exists() else (
                     "restore the folder if moved, or run git worktree prune if gone")
@@ -366,6 +371,13 @@ def _local_work(top: Path, facts: dict, has_remote: bool | None) -> None:
         if stamps:
             age = now - max(stamps)
             ahead[branch] = (f"{len(stamps)} unpushed commit{'s' if len(stamps) != 1 else ''}, newest {_age(age)}", age)
+
+    # Detached commits and files share one folder finding.
+    for i, (item, what, fix) in enumerate(issues):
+        if item in detached and item in ahead:
+            commits, age = ahead.pop(item)
+            if age > DAY:
+                issues[i] = (item, f"{what} and {commits}", fix + ". Save the commits on a branch and push it")
 
 
 def _facts(top: Path, base: str, gh, fetch: bool = False, fetched: Future | None = None) -> dict:
@@ -407,7 +419,8 @@ def _facts(top: Path, base: str, gh, fetch: bool = False, fetched: Future | None
         if heads.returncode:
             facts["error"].append("GitHub's branches could not be read (" + heads.stderr.strip()[-200:] + ")")
         else:
-            facts["remote"] = {x.split("refs/heads/", 1)[1] for x in heads.stdout.splitlines() if "refs/heads/" in x}
+            facts["remote"] = {ref.removeprefix("refs/heads/"): sha for sha, ref in
+                               (line.split() for line in heads.stdout.splitlines() if "refs/heads/" in line)}
     facts.update(local=set(), worktrees=set(), unsaved=[], ahead={})
     try:
         _local_work(top, facts, has_remote)
@@ -630,6 +643,15 @@ def look_alike(pieces: list[tuple[str, dict]]) -> list[tuple[tuple[str, dict], t
 
 # ---------------------------------------------------------------- the check
 
+def _outside_base(facts: dict, tip: str) -> bool:
+    """Only allow cleanup when local objects prove the live base contains this tip."""
+    base = facts["remote"].get(facts["base"])
+    return not base or core.run(
+        ["git", "-C", str(facts["top"]), "merge-base", "--is-ancestor", tip, base],
+        env=os.environ | {"GIT_NO_LAZY_FETCH": "1"},
+    ).returncode != 0
+
+
 def _pieces(name: str, product: str, r: work.Repo, facts: dict, today: date) -> tuple[list[dict], list[dict], set]:
     """Problems with one list's pieces, its questions, and the branches and PRs its pieces account for."""
     found, d = [], r.dir / product
@@ -671,11 +693,13 @@ def _pieces(name: str, product: str, r: work.Repo, facts: dict, today: date) -> 
             elif not is_open and pr["state"] == "OPEN":
                 add("github", pid, f"is {st} but PR #{n} is still open",
                     f"gh pr close {n}, or reopen the piece: {set_} {pid} --state ready")
-        if is_open and x["branch"] and remote is not None and x["branch"] not in remote | facts["local"]:
+        if is_open and x["branch"] and remote is not None and x["branch"] not in remote.keys() | facts["local"]:
             add("github", pid, f"records branch {x['branch']}, which exists neither on GitHub nor here",
                 f"{set_} {pid} --branch \"\"", {"piece": pid, "set": {"branch": ""}})
         if st == "merged":  # merged means torn down: no branch here or on GitHub, no worktree
-            heads = {x["branch"]} | {(prs or {}).get(n, {}).get("headRefName") or "" for n in numbers}
+            linked = [(prs or {}).get(n, {}) for n in numbers]
+            heads = {x["branch"]} | {pr.get("headRefName") or "" for pr in linked}
+            merged = {(pr.get("headRefName"), pr.get("headRefOid")) for pr in linked if pr.get("state") == "MERGED"}
             for b in sorted(h for h in heads if h and h != facts["base"] and h not in KEEP):
                 left = [w for w, there in (("a worktree", b in facts["worktrees"]), ("a local branch", b in facts["local"]),
                                            ("a branch on GitHub", remote is not None and b in remote)) if there]
@@ -684,6 +708,14 @@ def _pieces(name: str, product: str, r: work.Repo, facts: dict, today: date) -> 
                     if remote is None and b in facts["local"]:
                         add("teardown", pid, f"is merged but {b} has unknown push status",
                             "check the remote and rerun nh check before cleanup")
+                        continue
+                    tip = (remote or {}).get(b)
+                    if tip and (b, tip) not in merged and _outside_base(facts, tip):
+                        what = f"GitHub branch {b} has commits beyond the merged PR"
+                        if b in facts["ahead"]:
+                            what += f" and locally has {facts['ahead'][b][0]}"
+                        add("teardown", pid, what, "review the commits before deleting anything")
+                        found[-1]["branch"] = b
                         continue
                     if b in facts.get("ahead", {}):
                         add("teardown", pid, f"is merged but {b} has {facts['ahead'][b][0]}", PUSH)

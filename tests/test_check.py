@@ -98,7 +98,7 @@ class Check(unittest.TestCase):
                 self.assertIn("unpushed", hits[0]["what"])
                 self.assertNotIn("delete", hits[0]["fix"])
 
-    def test_linked_folders_skip_ignored_files_and_backed_up_detached_heads(self):
+    def test_dirty_linked_folders(self):
         folder, detached = self.tmp / "linked", self.tmp / "temporary"
         sh(self.app, "worktree", "add", "-b", "side", str(folder))
         sh(self.app, "worktree", "add", "--detach", str(detached))
@@ -113,10 +113,10 @@ class Check(unittest.TestCase):
                 os.utime(path, (old, old))
         with patch("wk.check.time.time", return_value=time.time() + 5 * 86400):
             hits = [p for p in self.found() if p["kind"] == "unsaved"]
-            self.assertEqual(len(hits), 2)
             self.assertIn("1 unpushed commit, newest 5 days ago", hits[0]["what"])
-            self.assertEqual(hits[1]["item"], str(folder))
-            self.assertIn("7 uncommitted files, newest changed 8 weeks ago", hits[1]["what"])
+            self.assertCountEqual([p["item"] for p in hits[1:]], [str(folder), str(detached)])
+            for hit in hits[1:]:
+                self.assertIn("7 uncommitted files, newest changed 8 weeks ago", hit["what"])
 
     def test_nested_and_detached(self):
         folder = self.app / "nested" / "folder"
@@ -126,6 +126,16 @@ class Check(unittest.TestCase):
             hits = [p for p in self.found() if p["kind"] == "unsaved"]
             self.assertEqual(len(hits), 1)
             self.assertIn("create a branch", hits[0]["fix"])
+            (folder / "wip.txt").touch()
+            hits = [p for p in self.found() if p["kind"] == "unsaved"]
+            self.assertEqual([p["item"] for p in hits], [str(folder)])
+            self.assertIn("1 uncommitted file", hits[0]["what"])
+            self.assertIn("1 unpushed commit", hits[0]["what"])
+            sh(folder, "push", "origin", "HEAD:refs/heads/saved")
+            hits = [p for p in self.found() if p["kind"] == "unsaved"]
+            self.assertEqual([p["item"] for p in hits], [str(folder)])
+            self.assertIn("1 uncommitted file", hits[0]["what"])
+            self.assertNotIn("unpushed", hits[0]["what"])
 
     def test_replaced_directory(self):
         folder = self.app / "old"
@@ -160,6 +170,28 @@ class Check(unittest.TestCase):
         hit = next(p for p in self.found() if p["kind"] == "teardown")
         self.assertIn("unpushed", hit["what"])
         self.assertNotIn("delete", hit["fix"])
+
+    def test_remote_advanced_after_merge(self):
+        folder = self.merged_side()
+        sh(folder, "push", "origin", "side")
+
+        def teardown():
+            return next(p for p in self.found() if p["kind"] == "teardown")
+
+        self.assertIn("tear it down", teardown()["fix"])  # exact merged tip
+        other = self.tmp / "other"
+        sh(self.app, "clone", "-b", "side", str(self.origin), str(other))
+        sh(other, "-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "--allow-empty", "-m", "later")
+        sh(other, "push", "origin", "side")
+        for local in ("old", "updated"):
+            if local == "updated":
+                sh(folder, "pull", "--ff-only", "origin", "side")
+            hit = teardown()
+            self.assertIn("beyond the merged PR", hit["what"])
+            self.assertNotIn("--delete", hit["fix"])
+            self.assertNotIn("auto", hit)
+        sh(folder, "push", "origin", "side:main")
+        self.assertIn("tear it down", teardown()["fix"])
 
     def test_squash(self):
         folder = self.merged_side()
