@@ -575,6 +575,25 @@ class Work(unittest.TestCase):
             with mock.patch.dict(os.environ, T3CODE_THREAD_ID=other):
                 self.assertEqual(self.recall(hook), (0, ""))
 
+    def test_codex_cannot_save_chat_link(self):
+        args = ["--settings", str(self.settings), "recall", "acme", "reports"]
+        expected = io.StringIO()
+        with mock.patch.dict(os.environ, CODEX_THREAD_ID=""), redirect_stdout(expected):
+            self.assertEqual(cli.main(args), 0)
+        session = "019af110-0db3-7000-8000-000000000004"
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, CODEX_THREAD_ID=session, T3CODE_THREAD_ID="thread:12345678"), \
+                mock.patch.object(core, "atomic_text", side_effect=PermissionError):
+            with redirect_stdout(out), redirect_stderr(err):
+                self.assertEqual(cli.main(args), 0)
+            self.assertEqual(out.getvalue(), expected.getvalue())
+            self.assertEqual(len(err.getvalue().splitlines()), 1)
+            self.assertIn("won't get its list back automatically", err.getvalue())
+            self.assertIn("nh recall <repo> <list>", err.getvalue())
+            self.assertNotIn("automatically", self.wk("piece", "list", "acme", "reports")[1])
+            self.assertEqual(self.recall({"session_id": session, "source": "compact",
+                                          "hook_event_name": "SessionStart"}, codex=True), (0, ""))
+
     def test_codex_session_start_only_restores_the_recorded_supervisor(self):
         self.wk("product", "set", "acme", "reports", "--supervisor", "t3-thread://v2/env/thread%3A12345678")
         self.wk("piece", "add", "acme", "reports", "Report summary")
@@ -591,7 +610,10 @@ class Work(unittest.TestCase):
             for session, thread in ((hook["session_id"], "thread:12345678"), (other, "thread:12345678:child")):
                 with mock.patch.dict(os.environ, CODEX_THREAD_ID=session, T3CODE_THREAD_ID=thread):
                     self.assertEqual(run(session_id=session), (0, ""))  # ignore any server-wide ID
-                    self.assertEqual(self.wk("recall", "acme", "reports")[0], 0)
+                    self.assertEqual(self.wk("piece", "list", "acme", "reports")[0], 0)
+                    with mock.patch.object(core, "atomic_text") as write:
+                        self.assertEqual(self.wk("order", "list", "acme", "reports")[0], 0)
+                        write.assert_not_called()
             for source in ("startup", "resume", "compact"):
                 self.assertEqual(run(session_id=other, source=source), (0, ""))
                 code, out = run(source=source)

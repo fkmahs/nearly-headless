@@ -732,14 +732,18 @@ def _codex_link(where: Path, session: str) -> Path:
     return where.parent / "codex-chats" / str(UUID(session))
 
 
-def _remember_chat(where: Path) -> None:
+def _remember_chat(where: Path, *, warn: bool) -> None:
     """Only the shell gets T3's per-chat environment. Keep sessions separate even on a shared app server."""
     session, thread = os.getenv("CODEX_THREAD_ID"), os.getenv("T3CODE_THREAD_ID")
     if session and thread:
         try:
-            core.atomic_text(_codex_link(where, session), thread)
+            link = _codex_link(where, session)
+            if not link.is_file() or link.read_text(encoding="utf-8") != thread:
+                core.atomic_text(link, thread)
         except (ValueError, OSError):
-            pass  # remembering a chat must never break a list command
+            if warn:
+                print("nh: Couldn't save the chat link. This chat won't get its list back automatically. "
+                      "Run nh recall <repo> <list> after a compaction.", file=sys.stderr)
 
 
 def _recall(args, cwd) -> int:
@@ -936,10 +940,11 @@ def main(argv: list[str] | None = None) -> int:
         where = settings.path(args.settings)
         s = settings.load(where)
         c = args.cmd
+        if c == "recall" or getattr(args, "product", None) or (c == "product" and args.name):
+            _remember_chat(where, warn=c == "recall" or (c == "product" and args.action == "set"))
         if c == "recall":
             from . import work
             print(work.recall_named(s, args.repo, args.product))
-            _remember_chat(where)
             return 0
         if c not in ("setup", "update"):
             updated = upkeep.auto_update(where, s)
@@ -1029,8 +1034,6 @@ def main(argv: list[str] | None = None) -> int:
                   else _browser(args, s) if c == "browser"
                   else _login(args, s, where) if c == "login"
                   else _status(s) if c == "status" else _hours(args, s, cwd))
-        if c == "product" and args.action == "set" and args.supervisor:
-            _remember_chat(where)
         if isinstance(result, tuple):  # (data, text): text unless --json
             data, text = result
             print(json.dumps(data, indent=2, ensure_ascii=False) if args.json else text)
