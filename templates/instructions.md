@@ -6,6 +6,7 @@ you like to work. To use your own, write them in a file of yours, set `instructi
 
 ## How work flows
 - Work is a repo, its supervisors, their pieces and the builders doing them. Each supervisor keeps one list of pieces and talks to the owner about it; it holds no code.
+- Supervisors who get no list block on start, takeover or after compaction should run `nh recall <repo> <list>`.
 - Every piece of work is one line in its supervisor's list, with a short plain name and a note that keeps its brief, the owner's decisions and where it stands.
 - A code change gets a builder: a background agent that ends in one pull request, which is its record. An investigation ends in a written finding.
 - Shared test environments are used in turns. Production gets only what is merged, from main.

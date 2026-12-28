@@ -23,6 +23,7 @@ import tomllib
 from collections import defaultdict
 from datetime import date, timedelta
 from pathlib import Path
+from urllib.parse import unquote
 
 from . import core, settings
 from .core import KitError
@@ -1029,7 +1030,27 @@ def _capped(why: str, lists: list[dict]) -> str:
     return text if len(text) <= RECALL_CAP else text[:RECALL_CAP - 1] + "…"  # only with many lists
 
 
-def recall(s: dict, ids: list[str], cwd: Path, source: str = "") -> str:
+def _recall_block(s: dict, mine: list, source: str = "") -> str:
+    try:
+        owner = settings.approver(s)
+    except KitError:
+        owner = ""
+    prs, deadline = {}, time.monotonic() + GH_WAIT
+    return _capped(WHY.get(source, ""), [_recall_list(s, r, p, f, owner, prs, deadline) for r, p, f in mine])
+
+
+def recall_named(s: dict, repo: str, product: str | None) -> str:
+    r = Repo(s, repo)
+    products = r.products()
+    if product is None and len(products) == 1:
+        product = next(iter(products))
+    if product not in products:
+        problem = "Choose a list" if product is None else f"Unknown list '{product}'"
+        raise KitError(f"{problem} in {repo}. Available lists: {', '.join(products) or 'none'}.")
+    return _recall_block(s, [(r, product, products[product])])
+
+
+def recall(s: dict, ids: list[str], cwd: Path, source: str = "", thread: str = "") -> str:
     """What a supervisor chat reads when it starts or resumes and after its context is compacted or cleared (`source`,
     from Claude's hook), short enough not to flood it. A list whose recorded supervisor link names one of `ids` (this
     chat's session ids) is shown: questions for the owner, pieces being built or ready (builder, branch, PR state and
@@ -1037,7 +1058,14 @@ def recall(s: dict, ids: list[str], cwd: Path, source: str = "") -> str:
     orders, within RECALL_CAP. Otherwise, after a compaction or clear in a checkout of a repo in the settings, one line
     per list with open work; anywhere else, nothing."""
     ids = [i for i in ids if len(i) >= 8]  # never match a link on a stray short value
-    ours = lambda fields: any(i in str(fields.get("supervisor", "")) for i in ids)  # noqa: E731
+
+    def ours(fields):
+        link = str(fields.get("supervisor", ""))
+        if link.startswith("t3-thread://"):
+            match = re.fullmatch(r"t3-thread://v2/[^/]+/([^/]+)", link)
+            return bool(thread and match and unquote(match[1]) == thread)
+        return any(i in link for i in ids)
+
     try:
         common = core.git_common_dir(cwd)
     except KitError:
@@ -1057,12 +1085,7 @@ def recall(s: dict, ids: list[str], cwd: Path, source: str = "") -> str:
             elif in_repo:
                 here.append((r, product, fields))
     if mine:
-        try:
-            owner = settings.approver(s)
-        except KitError:
-            owner = ""
-        prs, deadline = {}, time.monotonic() + GH_WAIT
-        return _capped(WHY.get(source, ""), [_recall_list(s, r, p, f, owner, prs, deadline) for r, p, f in mine])
+        return _recall_block(s, mine, source)
     if source in ("startup", "resume"):
         return ""  # a chat that supervises no list starts as Claude starts it
     lines = []
@@ -1070,11 +1093,8 @@ def recall(s: dict, ids: list[str], cwd: Path, source: str = "") -> str:
         rows = [x for x in _read_tsv(r.dir / product / "pieces.tsv", PIECE_COLUMNS) if x["state"] in OPEN]
         qs = _read_questions(r.dir / product / "questions.md")
         if rows or qs:
-            lines.append(f"{r.name} {product}: {len(rows)} open, {len(qs)} question(s)")
-    if not lines:
-        return ""
-    return ("nearly-headless lists in this repo: " + "; ".join(lines) + ". Each list in full: nh piece list, "
-            "nh question list, nh order list (each <repo> <product>).")
+            lines.append(f"{r.name} {product}: {len(rows)} open, {len(qs)} question(s). nh recall {r.name} {product}")
+    return "nearly-headless lists in this repo: " + "; ".join(lines) if lines else ""
 
 
 # ---------------------------------------------------------------- the owner-approved queue

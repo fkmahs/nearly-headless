@@ -3,6 +3,7 @@
 import io
 import os
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -462,6 +463,13 @@ class Upkeep(unittest.TestCase):
         with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
             self.assertEqual(cli.main(["--settings", str(self.settings), "serve", "--save", str(saved)]), 0)
         self.assertTrue(page_data(saved.read_text(encoding="utf-8"))["saved"])
+
+    def test_supervisor_link_schemes(self):
+        page = dashboard.render({"at": ""})
+        pattern = re.search(r"const safe = href => /(.+?)/i\.test", page)[1]
+        self.assertRegex("t3-thread://v2/env/thread%3A123", pattern)
+        self.assertNotRegex("t3-thread-extra://v2/env/123", pattern)
+        self.assertNotRegex("javascript:alert(1)", pattern)
 
     def test_the_server_answers_from_memory_and_refreshes_in_the_background(self):
         upkeep.setup(self.settings, "Pat Lee", [f"app={self.app}"], self.skills)
