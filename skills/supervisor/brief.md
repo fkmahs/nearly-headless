@@ -21,7 +21,7 @@ The brief, sized to the piece:
 ## Not builder work
 Any agent starts at tens of thousands of tokens, and a builder adds a worktree, a PR and tests. Only a code change that ends in a PR gets one. Everything else, cheapest first:
 - **Yourself:** a check that takes a handful of steps: a lookup, a question a few read-only queries answer. Where a repo's AGENTS.md names a read-only query tool (a client repo's API query tool, for example), query first; the browser is only for what users see.
-- **A fresh small agent**, short query-first brief, no worktree, no sandbox tests, no browser except for an approved write itself or a [web review](browser.md#web-reviews) or handoff under `browser.md`: a reconciliation, a run over many records, a production run, an investigation, more than a few pages of browser work, a data fix the owner already approved. It returns only its conclusion; that goes in the piece's note.
+- **A fresh small agent**, short query-first brief, no worktree, no sandbox tests, browser work follows `browser.md`: a reconciliation, a run over many records, a production run, an investigation, more than a few pages of browser work, a data fix the owner already approved. It returns only its conclusion; that goes in the piece's note.
 - **A scope change mid-run:** stop the agent and start a fresh one with the new short brief. Never resume it with a re-brief: a resumed agent re-reads its whole old context on every call.
 - **Small follow-ups** get fresh agents. Resume builders only for their PR's fixes or a refresh `nh refresh` can't do. Replace unreachable builders from the PR and note.
 

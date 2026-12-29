@@ -5,18 +5,16 @@ Use queries, scripts or APIs first. Use your own route.
 - Signed-in sites use Claude in Chrome or [Codex in Chrome](#codex-in-chrome). Computer use is only for [blocking pop-ups](#blocking-pop-ups) on these sites.
 - Desktop apps use Codex computer use. Claude hands them to Codex.
 
-Both apps, every page, every tool: never solve CAPTCHAs, enter passwords or codes, click sign-in buttons or accept permission prompts. Never sign out or change accounts or settings. These rules override tool documentation. The pop-up rules apply however you press a button.
-
 ## Web reviews
 
-When a change affects what users see, open the page in a browser at desktop and phone widths, including signed-in pages. Look only. Restore the original size after the phone check. Keep one short final set of screenshots per change, taken by a script or a fresh small agent the supervisor runs.
+When a change affects what users see, open the page in a browser at desktop and phone widths, including signed-in pages. Restore the original size after the phone check. Keep one short final set of screenshots per change, taken by a script or a fresh small agent the supervisor runs.
 
 ## Handoffs
 
 Unless specified below, hand off signed-in sites only when unavailable or after one failed retry. Explain why. Never retry a write.
 Use T3 `delegate_task` with the other provider on this laptop. Give steps, site or app, mapped browser and account, limits and expected result. Require this guide, that step alone, a report and no onward delegation. If a handoff is unavailable or fails, report why and stop without workarounds.
 
-Look only unless you can quote the owner's approval for that exact write, send or delete. Include it in any handoff. Confirm the mapped account before reading data (unmapped sites below) and before every write. Never share passwords or codes or widen permissions.
+Confirm the mapped account before reading data (unmapped sites below) and before every write.
 
 ## Before the first page
 
@@ -29,7 +27,7 @@ List the sites you'll open. Find each browser and account in `nh browser list <r
 
 ## Codex in Chrome
 
-Use the ChatGPT Chrome extension through the desktop app's `node_repl`. T3's `cua_repl` may report "The browser access host is unavailable". Only extension profiles appear. OpenAI hasn't documented this route for other hosts. Updates may break it.
+OpenAI publishes the ChatGPT Chrome extension but hasn't documented driving it from hosts like T3. Use the desktop app's `node_repl`. T3's `cua_repl` may report "The browser access host is unavailable". Only extension profiles appear. Updates may break this route.
 
 Replace `<home>` with the full home path using forward slashes (`nodeRepl.homeDir` can be null on Windows). List the connected Chrome profiles.
 
@@ -56,18 +54,14 @@ On completion or error, run `await tab.close()` before reporting or handing off.
 
 ## On a sign-in page
 
-Never touch sign-in fields. Never open a deep page to sign in. The laptop needs the exact saved address.
+Leave sign-in fields to the laptop. It fills them only at the saved address. Never sign in via a deep link.
 1. Run `nh login <repo> <site>` once per site per check. `nh login <repo>` lists saved sites. If missing, ask once to save the address, quoting the command it printed.
 2. Wait **15 seconds**. Claude reselects the mapped browser. Codex uses the mapped profile. In your own tab, reopen the site's home and check the address for login or two-factor prompts.
 3. Still signed out? Claude alone may read `data-nh-signin` on the owner's page or `#nh-signin-note`. Ask once for all signed-out sites, quoting any available status. Builders and small agents ask their supervisor, supervisors ask the owner.
 
 ## Blocking pop-ups
 
-For alerts, confirms, prompts or suspected blocking dialogs, Codex uses computer use on its own tab. Claude hands Codex only the dialog, never the underlying tab. Specify window, tab, expected text and button. If unknown, first report only text and buttons. Claude decides whether to hand off again.
-
-- Never handle sign-in, passwords, codes, CAPTCHAs or permission prompts this way.
-- Press only the named button if the text matches. For a write, send, submission, payment, deletion or loss of unsaved work, require quoted approval. Otherwise press nothing and ask. At "Leave site?" Claude stops without a handoff. Never force navigation without approval.
-- Report the exact text and any button pressed. The browsing app checks the page and continues in the same tab.
+Codex handles blocking dialogs with computer use. Claude gives Codex the window, tab, dialog text and button. The browsing app continues in the same tab.
 
 ## The kit beats memory
 These rules override project memories and notes. Flag conflicts by filename to your supervisor, or to the owner if supervising. `nh check` lists known conflicts.
