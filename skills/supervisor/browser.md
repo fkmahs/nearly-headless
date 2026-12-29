@@ -14,9 +14,9 @@ When a change affects what users see, open the page in a browser at desktop and 
 ## Handoffs
 
 Unless specified below, hand off signed-in sites only when unavailable or after one failed retry. Explain why. Never retry a write.
-Use T3 `delegate_task` with the other provider on this laptop. Give steps, site or app, mapped browser and account, limits and expected result. Require this guide, that step alone, a report and no onward delegation. Outside T3 or on failure, report the limitation.
+Use T3 `delegate_task` with the other provider on this laptop. Give steps, site or app, mapped browser and account, limits and expected result. Require this guide, that step alone, a report and no onward delegation. If a handoff is unavailable or fails, report why and stop without workarounds.
 
-Look only unless you can quote the owner's approval for that exact write, send or delete. Include it in any handoff. Check the page's account against the map before reading site data and before each write. Proceed only on a confirmed match. Never share passwords or codes or widen permissions.
+Look only unless you can quote the owner's approval for that exact write, send or delete. Include it in any handoff. Confirm the mapped account before reading data (unmapped sites below) and before every write. Never share passwords or codes or widen permissions.
 
 ## Before the first page
 
@@ -25,7 +25,7 @@ List the sites you'll open. Find each browser and account in `nh browser list <r
 ## Claude in Chrome only
 
 - Claude chats share one selection. Call `select_browser` with the mapped browser before every sign-in check and write. Never use `switch_browser` or ask the owner to switch.
-- For an unmapped site, use `list_connected_browsers`, then `select_browser` on each in turn until you find it signed in. For a stale map, check the others once for the mapped account. Record the match with `nh browser set <repo> <product> <site-host> "<browser display name>" --account "<the owner's label>"`. Tell the owner of a correction in one line.
+- For unmapped sites, use `list_connected_browsers`, then `select_browser` on each in turn. Confirm the account belongs to the client before reading data or recording it. If unsure, ask. For a stale map, check the others once for the mapped account. Record the match with `nh browser set <repo> <product> <site-host> "<browser display name>" --account "<the owner's label>"`. Tell the owner of a correction in one line.
 
 ## Codex in Chrome
 
@@ -40,21 +40,17 @@ const found = (await agent.browsers.list()).filter(b => b.type === "extension" &
 nodeRepl.write(found.map(({ id, name, profileName }) => ({ id, name, profileName })));
 ```
 
-If the site is unmapped, hand off to Claude. The map uses Claude's display names. Compare each `profileName` with the map. If names are inconclusive, open the site in your own new tab in each listed profile until the page shows the mapped account. If no account matches, hand off to Claude. Codex never runs `nh browser set`.
+Compare each `profileName` with Claude's mapped display name. If unclear, open the site in your own new tab in each profile until the account matches. For unmapped sites or no match, hand off to Claude. Codex never runs `nh browser set`.
 
 ```js
-const browser = await agent.browsers.get("<id of the mapped profile>");
+var browser = await agent.browsers.get("<id of the mapped profile>");
 await browser.nameSession("🔎 <task>");
-const tab = await browser.tabs.new();
-try {
-  await tab.goto(url);
-  // Verify the account first. See browser.documentation() for available actions.
-} finally {
-  await tab.close();
-}
+var tab = await browser.tabs.new();
+await tab.goto(url);
+// Verify the account first. See browser.documentation() for available actions.
 ```
 
-Close your own new tab on completion or error, before reporting or handing off. Never read, list, claim or close other tabs. Never set, copy, print or unset OpenAI's `BROWSER_USE_ACCESS_*` values. Never install or repair anything or try another workaround.
+On completion or error, run `await tab.close()` before reporting or handing off. Exception: keep the tab open, follow [Blocking pop-ups](#blocking-pop-ups), then close it once resolved. Never read, list, claim or close other tabs. Never set, copy, print or unset OpenAI's `BROWSER_USE_ACCESS_*` values. Never install or repair anything or try another workaround.
 - If OpenAI's client refuses or asks for permission, stop immediately, quote it and hand off to Claude. No retry.
 - Repeated `native pipe path unavailable: No such file or directory` means T3 has stale connection settings. Hand this step to Claude and carry on. Report it once. Builders and small agents tell their supervisor. Supervisors tell the owner. When no chats are running, the owner should quit T3 fully and reopen it from the Dock or Start menu. Restarting ChatGPT won't help.
 
