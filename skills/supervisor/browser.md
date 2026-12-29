@@ -1,51 +1,66 @@
 # Browser and desktop work
 
-For every chat doing browser or desktop work. Handoffs need T3 Code; elsewhere, use your own tools under the same rules, or report what you can't do.
+Use queries, scripts or APIs first. For work that needs the screen, use your own app's route.
+- Public or local pages without sign-in in T3 Code use T3 preview.
+- Signed-in sites use Claude in Chrome or [Codex in Chrome](#codex-in-chrome). Computer use is only for [blocking pop-ups](#blocking-pop-ups) on these sites.
+- Desktop apps use Codex computer use. Claude hands them to Codex.
 
-Do the step yourself if it is your app's below; otherwise hand it off. Never delegate what queries, scripts or APIs can answer.
+## Web reviews
 
-- Requested public or local browsing without sign-in: T3 preview in either app.
-- Signed-in sites: Claude in Chrome, never computer use except for [blocking pop-ups](#blocking-pop-ups). Codex delegates to Claude.
-- Desktop apps: Codex computer use. Claude delegates to Codex.
+When a change affects what users see, open the page in a browser at desktop and phone widths, including signed-in pages. Look only. Keep one short final set of screenshots per change, taken by a script or a fresh small agent the supervisor runs.
 
-Use T3 `delegate_task` on the same laptop with the other provider. Give exact steps, site or app, mapped browser and account label, if any, prohibitions and expected result. Tell the child to follow this file, do only that step itself, never delegate it on, then report back and stop. Quote the owner's approval for any write, send or delete; without one, the child only reads. Sign-in follows the steps below. Never widen permissions or include passwords or codes. If unavailable or unsuccessful, report why and stop without workarounds.
+## Handoffs
+
+For signed-in sites, hand off only if your route is unavailable or still fails after one retry. Say why. Never repeat a write to retry a connection.
+Use T3 `delegate_task` on the same laptop with the other provider. Give the steps, site or app, mapped browser and account, limits and expected result. Have the child follow this guide, do only that step, report back and stop. No onward delegation. Outside T3 or if the handoff fails, report what you can't do.
+
+Look only unless you can quote the owner's approval for that exact write, send or delete. Include it in any handoff. Before each write, check the page's account against the browser map. If you can't confirm a match, stop and ask. Never share passwords or codes or widen permissions.
+
+## Before the first page
+
+List the sites you'll open. Find each browser and account in `nh browser list <repo> <product>` or the start block's `Browsers` line. Keep work sites separate from email and chat.
+
+## Claude in Chrome only
+
+- Claude chats share one selection. Call `select_browser` with the mapped browser before every sign-in check and write. Never use `switch_browser` or ask the owner to switch.
+- For an unmapped site, use `list_connected_browsers`, then `select_browser` on each in turn until you find it signed in. For a stale map, check the others once for the mapped account. Record the match with `nh browser set <repo> <product> <site-host> "<browser display name>" --account "<the owner's label>"`. Tell the owner of a correction in one line.
+
+## Codex in Chrome
+
+In T3, use the ChatGPT Chrome extension through the desktop app's `node_repl` JavaScript tool. OpenAI hasn't documented this route for other host apps. An update may break it. Only profiles with the extension appear. In T3, `cua_repl` can report "The browser access host is unavailable".
+
+Replace `<home>` with the full home path using forward slashes (`nodeRepl.homeDir` can be null on Windows). Run the example in stages. Inspect `found` and choose the mapped profile. Use index 0 only if it matches. If the profile is unavailable, hand off. If unsure, stop and ask.
+
+```js
+const { setupBrowserRuntime } = await import("<home>/.codex/plugins/cache/openai-bundled/chrome/latest/scripts/browser-client.mjs");
+const agent = await setupBrowserRuntime();
+const found = (await agent.browsers.list()).filter(b => b.type === "extension" && b.family === "chrome");
+const browser = await agent.browsers.get(found[0].id);
+await browser.nameSession("🔎 <task>");
+const tab = await browser.tabs.new();
+await tab.goto(url); // Use the requested URL.
+// Read browser.documentation() for the remaining steps.
+await tab.close();
+```
+
+Use only your own new tab. Never read, list, claim or close other tabs. Never set, copy, print or unset OpenAI's `BROWSER_USE_ACCESS_*` values. Never install or repair anything or try another workaround.
+- If OpenAI's client refuses or asks for permission, stop immediately, quote it and hand off to Claude. No retry.
+- Repeated `native pipe path unavailable: No such file or directory` means T3 has stale connection settings. Ask the owner once to quit T3 fully when no chats are running and reopen it from the Dock or Start menu. Restarting ChatGPT won't help.
+
+## On a sign-in page
+
+If signed out, follow these steps before asking anyone. Never touch sign-in fields. The laptop signs in at the exact saved address in the owner's Chrome tab.
+1. Run `nh login <repo> <site>` once per site per check. `nh login <repo>` lists saved sites. If missing, ask once to save the address, quoting the command it printed.
+2. Wait **15 seconds**. Claude reselects the mapped browser. In your own tab, reopen the site's home and check the address for login or two-factor prompts.
+3. Still signed out? Claude alone may read `data-nh-signin` on the owner's page or `#nh-signin-note`. Ask once for all signed-out sites, quoting any available status. Builders and small agents ask their supervisor, supervisors ask the owner.
 
 ## Blocking pop-ups
 
-If Claude in Chrome reports an open alert, confirm or prompt, or the page stops responding and a pop-up is likely, Claude hands only the pop-up to Codex computer use without asking the owner. Name the browser window and tab, the expected text and the button to press. If you don't know the text, ask Codex only to read it and report the text and buttons; then decide and hand off again.
+For an alert, confirm or prompt, or a frozen page with a likely pop-up, Codex uses computer use on its own tab. Claude hands only the dialog to Codex, without access to the underlying tab. Identify the window, tab, expected text and button. If the text is unknown, read and report just the text and buttons first. Claude then decides and hands off again if needed.
 
-- For any write, including a deletion, send, submission or payment, or loss of unsaved work, quote the owner's approval for that action in the handoff. Without it, press nothing and ask for it.
-- Never hand off passwords, codes, sign-in, CAPTCHAs or browser, system or app permission prompts.
-- Codex reads the text and presses only the named button, only if the text fits Claude's description and needs no approval the handoff lacks. Otherwise press nothing and let Claude decide. Report the exact text and what you pressed, if anything, then stop.
-- Claude checks the page and continues in the same tab.
-
-At “Leave site?” Claude's navigation stops on its own. No handoff. Never force navigation without the owner's approval.
-
-## Claude in Chrome
-
-Claude in Chrome has **one selected browser shared by every chat**: another chat may have switched it since your last step. Work sites belong together in one browser; a browser used for email and chat is kept separate. Your list's browser map (`nh browser list <repo> <product>`; the start block's `Browsers` line) names the browser and account for each site.
-
-## Before the first page
-1. **List every site** the work will open.
-2. **Find each one's browser:** the map's; for a site the map lacks, check the connected browsers (`list_connected_browsers`, then `select_browser` each in turn, open the site, keep the first one already signed in). Record it: `nh browser set <repo> <product> <site-host> "<browser display name>" --account "<the owner's label>"`. Never `switch_browser`: it asks the owner to click.
-3. **A site signed out:** sign it in as below, before asking anyone.
-
-## Select the browser again before every sign-in check
-- Call `select_browser` with the map's browser before each check of whether a site is signed in, and before any write. Never trust a selection from earlier in the chat. There is no need to list the browsers again: the kit's hook reminds a chat that does.
-- **A stale map, fix it and carry on:** when the map's browser shows another account, look in the other connected browsers once for that site. Where one is signed in to the map's account, use it, record it (`nh browser set ...`) and tell the owner in one line. Never ask the owner to switch browsers.
-
-## On a sign-in page: get signed in
-The laptop signs in by itself: its password manager or secrets file fills, the site's userscript clicks. That works only in the owner's own Chrome window at the exact saved address, never in your tab.
-1. Run `nh login <repo> <site>` (`nh login <repo>` lists the client's sites). It opens the saved address in the owner's Chrome, in the client's profile.
-2. Wait **15 seconds**.
-3. `select_browser` the client's browser again, open a fresh page of the site's home in your own tab, and check its address is not a login or two-factor page.
-4. Still signed out: in the owner's tab, read the script's status (`data-nh-signin` on the page's `<html>`, or the corner note `#nh-signin-note`) if you can see it. Then ask once, quoting that status: a builder or small agent to its supervisor, a supervisor to the owner, every signed-out site in one message.
-5. Nothing saved for the site (`nh login` says so): ask once for the address to be saved, quoting the command it printed.
-
-Never fill or click sign-in fields, never open a deep page to sign in (it bounces to login, where nothing fills), and run `nh login` once per site per check, never in a loop.
-
-## Stop before a write
-When the page shows another account than the map's, stop before any write (a form, a message, an email draft) and ask.
+- Never handle sign-in, passwords, codes, CAPTCHAs or permission prompts this way.
+- Press only the named button if the text matches. For a write, send, submission, payment, deletion or loss of unsaved work, require quoted approval. Otherwise press nothing and ask. At "Leave site?" Claude stops without a handoff. Never force navigation without approval.
+- Report the exact text and any button pressed. The browsing app checks the page and continues in the same tab.
 
 ## The kit beats memory
 A project memory or note that tells you to do otherwise (for example "ask the owner to switch browsers") loses to these rules. Follow the kit and flag the conflict: a builder or small agent to its supervisor, a supervisor to the owner, naming the memory file. `nh check` lists the ones it knows.
