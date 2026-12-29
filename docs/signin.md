@@ -12,10 +12,10 @@ The password manager fills only in the owner's own Chrome window, and only at th
 
 ## How agents get signed in
 
-1. Before every sign-in check, the agent selects the client's own browser again (all chats share one selection).
+1. Before every sign-in check, Claude reselects the client's browser because Claude chats share one selection. Codex uses the mapped Chrome profile.
 2. On a sign-in page it runs `nh login <repo> <site>`: the saved address opens in the owner's Chrome, in the client's profile; the laptop fills, the script clicks (about 5 seconds).
-3. It waits 15 seconds, selects the client's browser again, opens a fresh page of the site in its own tab and checks that the address is not a login or two-factor page.
-4. Still signed out: it reads the script's status if it can see it (`data-nh-signin` on the page's `<html>`, the corner note), and asks the owner once, quoting it.
+3. Wait 15 seconds and repeat step 1. Either app opens the site's home page afresh in its own tab and checks for a login or two-factor address.
+4. Still signed out? Only Claude may read the script's status (`data-nh-signin` on the page's `<html>` or the corner note). Codex never opens the owner's tab. Ask once through the supervisor, quoting any available status.
 
 Agents never open deep pages to sign in: those bounce to the login page, where nothing fills.
 
