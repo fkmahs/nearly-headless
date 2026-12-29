@@ -10,6 +10,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import date, timedelta
 from pathlib import Path
@@ -62,6 +63,177 @@ class Check(unittest.TestCase):
 
     def tearDown(self):
         check._gh, dashboard._gh = self.real_gh
+
+    def test_local_work_uses_the_newest_change_and_a_strict_day(self):
+        self.wk("product", "add", "acme", "portal", "--line", "Portal")
+        sh(self.app, "commit", "--allow-empty", "-m", "local")
+        stamp = int(sh(self.app, "log", "-1", "--format=%ct"))
+        for filename, age in (("code.js", 60), ("new file", 0)):
+            path = self.app / filename
+            path.write_text("changed")
+            os.utime(path, (stamp - age, stamp - age))
+        with patch("wk.check.time.time", return_value=stamp + 86400) as now:
+            self.assertFalse([p for p in self.found() if p["kind"] == "unsaved"])
+            now.return_value += 1
+            hits = [p for p in self.found() if p["kind"] == "unsaved"]
+            self.assertEqual(len(hits), 2)
+            self.assertIn("1 unpushed commit", hits[0]["what"])
+            self.assertIn("2 uncommitted files", hits[1]["what"])
+            sh(self.app, "update-ref", "refs/remotes/other/copy", "HEAD")
+            self.assertEqual(len([p for p in self.found() if p["kind"] == "unsaved"]), 1)
+
+    def test_local_commits_make_cleanup_unsafe(self):
+        folder = self.tmp / "side"
+        sh(self.app, "worktree", "add", "-b", "side", str(folder))
+        sh(folder, "push", "origin", "side")
+        sh(folder, "commit", "--allow-empty", "-m", "local")
+        with patch("wk.check.time.time", return_value=time.time() + 90000):
+            for state in ("todo", "merged"):
+                if state == "merged":
+                    self.rows(state=state, branch="side", pr="5")
+                    sh(self.app, "commit", "-am", "record merge")
+                    sh(self.app, "push", "origin", "main")
+                hits = [p for p in self.found() if p["kind"] in ("teardown", "git", "unsaved")]
+                self.assertEqual(len(hits), 1)
+                self.assertIn("unpushed", hits[0]["what"])
+                self.assertNotIn("delete", hits[0]["fix"])
+
+    def test_dirty_linked_folders(self):
+        folder, detached = self.tmp / "linked", self.tmp / "temporary"
+        sh(self.app, "worktree", "add", "-b", "side", str(folder))
+        sh(self.app, "worktree", "add", "--detach", str(detached))
+        sh(folder, "commit", "--allow-empty", "-m", "local")
+        (self.app / ".git/info/exclude").write_text("ignored")
+        (folder / "ignored").touch()
+        for root in (folder, detached):
+            for i in range(7):
+                path = root / f"file {i}"
+                path.touch()
+                old = time.time() - 51 * 86400
+                os.utime(path, (old, old))
+        with patch("wk.check.time.time", return_value=time.time() + 5 * 86400):
+            hits = [p for p in self.found() if p["kind"] == "unsaved"]
+            self.assertIn("1 unpushed commit, newest 5 days ago", hits[0]["what"])
+            self.assertCountEqual([p["item"] for p in hits[1:]], [str(folder), str(detached)])
+            for hit in hits[1:]:
+                self.assertIn("7 uncommitted files, newest changed 8 weeks ago", hit["what"])
+
+    def test_nested_and_detached(self):
+        folder = self.app / "nested" / "folder"
+        sh(self.app, "worktree", "add", "--detach", str(folder))
+        sh(folder, "commit", "--allow-empty", "-m", "local")
+        with patch("wk.check.time.time", return_value=time.time() + 90000):
+            hits = [p for p in self.found() if p["kind"] == "unsaved"]
+            self.assertEqual(len(hits), 1)
+            self.assertIn("create a branch", hits[0]["fix"])
+            (folder / "wip.txt").touch()
+            hits = [p for p in self.found() if p["kind"] == "unsaved"]
+            self.assertEqual([p["item"] for p in hits], [str(folder)])
+            self.assertIn("1 uncommitted file", hits[0]["what"])
+            self.assertIn("1 unpushed commit", hits[0]["what"])
+            sh(folder, "push", "origin", "HEAD:refs/heads/saved")
+            hits = [p for p in self.found() if p["kind"] == "unsaved"]
+            self.assertEqual([p["item"] for p in hits], [str(folder)])
+            self.assertIn("1 uncommitted file", hits[0]["what"])
+            self.assertNotIn("unpushed", hits[0]["what"])
+
+    def test_only_deletions_are_not_unsaved_files(self):
+        folder = self.tmp / "compare"
+        sh(self.app, "worktree", "add", "--detach", str(folder))
+        (folder / "code.js").unlink()
+        sh(folder, "rm", ".work/products.toml")
+        with patch("wk.check.time.time", return_value=time.time() + 90000):
+            self.assertFalse([p for p in self.found() if p["kind"] == "unsaved"])
+            (folder / "draft").touch()
+            hits = [p for p in self.found() if p["kind"] == "unsaved"]
+            self.assertEqual([p["item"] for p in hits], [str(folder)])
+            self.assertIn("1 uncommitted file,", hits[0]["what"])
+
+    def test_replaced_directory(self):
+        folder = self.app / "old"
+        folder.mkdir()
+        (folder / "file").touch()
+        sh(self.app, "add", "old")
+        (folder / "file").unlink()
+        folder.rmdir()
+        folder.touch()
+        with patch("wk.check.time.time", return_value=time.time() + 90000):
+            self.assertTrue(any("uncommitted" in p["what"] for p in self.found()))
+
+    def merged_side(self):
+        self.wk("product", "add", "acme", "portal", "--line", "Portal")
+        self.rows(state="merged", branch="side", pr="5")
+        sh(self.app, "commit", "-am", "record merge")
+        sh(self.app, "push", "origin", "main")
+        folder = self.tmp / "side"
+        sh(self.app, "worktree", "add", "-b", "side", str(folder))
+        sh(folder, "commit", "--allow-empty", "-m", "change")
+        sh(folder, "push", "origin", "side")
+        sh(self.origin, "update-ref", "-d", "refs/heads/side")
+        self.prs = [{"number": 5, "state": "MERGED", "headRefName": "side",
+                     "headRefOid": sh(folder, "rev-parse", "HEAD")}]
+        return folder
+
+    def test_deleted_remote(self):
+        folder = self.merged_side()
+        sh(folder, "commit", "--allow-empty", "-m", "later")
+        sh(folder, "push", "origin", "side")
+        sh(self.origin, "update-ref", "-d", "refs/heads/side")
+        hit = next(p for p in self.found() if p["kind"] == "teardown")
+        self.assertIn("unpushed", hit["what"])
+        self.assertNotIn("delete", hit["fix"])
+
+    def test_remote_advanced_after_merge(self):
+        folder = self.merged_side()
+        sh(folder, "push", "origin", "side")
+
+        def teardown():
+            return next(p for p in self.found() if p["kind"] == "teardown")
+
+        self.assertIn("tear it down", teardown()["fix"])  # exact merged tip
+        other = self.tmp / "other"
+        sh(self.app, "clone", "-b", "side", str(self.origin), str(other))
+        sh(other, "-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "--allow-empty", "-m", "later")
+        sh(other, "push", "origin", "side")
+        for local in ("old", "updated"):
+            if local == "updated":
+                sh(folder, "pull", "--ff-only", "origin", "side")
+            hit = teardown()
+            self.assertIn("beyond the merged PR", hit["what"])
+            self.assertNotIn("--delete", hit["fix"])
+            self.assertNotIn("auto", hit)
+        sh(folder, "push", "origin", "side:main")
+        self.assertIn("tear it down", teardown()["fix"])
+
+    def test_squash(self):
+        folder = self.merged_side()
+        sh(folder, "update-ref", "-d", "refs/remotes/origin/side")
+        hit = next(p for p in self.found() if p["kind"] == "teardown")
+        self.assertNotIn("unpushed", hit["what"])
+        self.assertIn("squash", hit["fix"])
+
+    def test_unknown(self):
+        self.merged_side()
+        sh(self.app, "remote", "set-url", "origin", str(self.tmp / "missing"))
+        hit = next(p for p in self.found() if p["kind"] == "teardown")
+        self.assertIn("unknown", hit["what"])
+        self.assertNotIn("delete", hit["fix"])
+
+    def test_shared_warning(self):
+        folder = self.merged_side()
+        sh(folder, "commit", "--allow-empty", "-m", "later")
+        with patch("wk.check.time.time", return_value=time.time() + 90000):
+            self.assertFalse([p for p in self.found("portal") if p["kind"] == "unsaved"])
+
+    def test_missing_folder_and_no_remote(self):
+        folder = self.tmp / "gone"
+        sh(self.app, "worktree", "add", "-b", "side", str(folder))
+        folder.rename(self.tmp / "moved")
+        self.assertTrue(any("git worktree prune" in p["fix"] for p in self.found() if p["kind"] == "unsaved"))
+        sh(self.app, "remote", "remove", "origin")
+        hits = [p for p in self.found() if p["kind"] == "unsaved"]
+        self.assertEqual(len(hits), 1)
+        self.assertIn("no remote", hits[0]["what"])
 
     def brief(self, text=NOTE):
         path = self.tmp / "brief.md"

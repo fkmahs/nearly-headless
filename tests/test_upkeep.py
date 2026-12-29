@@ -458,7 +458,7 @@ class Upkeep(unittest.TestCase):
         self.assertEqual(len(data["system"]["hooks"]), len(upkeep.HOOKS))  # the nearly-headless page's parts (wk/system.py)
         self.assertTrue(data["system"]["roles"] and data["system"]["settings"])
         self.assertTrue(page_data(dashboard.render(dashboard.overview(s), saved=True))["saved"])
-        work.set_product(r, "reports", "")
+        work.set_product(r, "reports", "", takeover=True)
         self.assertNotIn("supervisor", r.products()["reports"])
         self.assertEqual(r.products()["reports"]["title"], "Monthly reports")  # clearing one field keeps the others
         saved = self.tmp / "snapshot.html"

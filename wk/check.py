@@ -6,7 +6,7 @@ What it looks at, per repo: each list's pieces (against the repo's PRs and branc
 names), open pieces' notes (missing, no brief, dates wk can't read or that are doubled or in the future, size), questions
 (stale, PR closed, piece finished, leading with a piece id), unbilled hours (naming no piece or a missing one), the
 billing file's coverage_from, each list's supervisor chat and builders that lately went past Claude's compact window
-(usage.py), leftover branches, files on the base branch that don't belong in GitHub (keepout.py), and
+(usage.py), leftover branches, unpushed commits and uncommitted files older than 24 hours, files on the base branch that don't belong in GitHub (keepout.py), and
 commits on the base branch since the repo took up nearly-headless that came neither through a merged PR nor touch only
 `.work/` and the invoicing toolkit's files in `billing/` (it commits those itself). And the setup's health:
 tests failing on the base branch or on a PR waiting for the owner's yes, a PR waiting for the owner's yes whose
@@ -23,6 +23,7 @@ push. The rules a write can keep (name_problems, long_lines) live here once: nh 
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 import tomllib
@@ -114,6 +115,7 @@ KINDS = {
                "nobody"),
     "hours": ("Hours", "Hours logged without saying which piece they were for.", "supervisor"),
     "billing": ("Billing", "The invoice needs the first day it covers.", "owner"),
+    "unsaved": ("Unsaved work", "Work that may exist only on this computer.", "supervisor"),
     "teardown": ("Not torn down", "A merged piece still has its branch or working folder.", "supervisor"),
     "git": ("Leftover branches", "Work left behind that no piece accounts for.", "owner"),
     "files": ("Files that shouldn't be on GitHub", "Files that don't belong in the repo are stored in it.", "supervisor"),
@@ -277,13 +279,113 @@ def _gh(cwd: Path, *args: str) -> str:
     return result.stdout
 
 
+DAY = 86400
+PUSH = "review and push the branch, or ask the owner before deleting it"
+
+
+def _age(seconds: float) -> str:
+    for unit, size in (("week", 7 * DAY), ("day", DAY), ("hour", 3600)):
+        if seconds >= size:
+            n = int(seconds // size)
+            return f"{n} {unit}{'s' if n != 1 else ''} ago"
+    return "less than an hour ago"
+
+
+def _dirty(folder: Path, now: float, registered: set[Path]) -> str:
+    result = core.run(["git", "--no-optional-locks", "-C", str(folder), "status", "--porcelain", "-z",
+                       "--untracked-files=all", "--no-renames"])
+    if result.returncode or result.stderr.strip():
+        raise KitError(" ".join(result.stderr.split()) or "git status failed")
+    paths = []
+    for entry in result.stdout.split("\0"):
+        if not entry or entry[:2] in (" D", "D ") or folder / entry[3:] in registered:
+            continue
+        # AD and MD still have content in the index even though the working copy is gone.
+        paths.append(core.git_path(folder, "index") if entry[1] == "D" else folder / entry[3:])
+    if not paths:
+        return ""
+    newest = max(path.lstat().st_mtime for path in paths)
+    if now - newest > DAY:
+        return f"{len(paths)} uncommitted file{'s' if len(paths) != 1 else ''}, newest changed {_age(now - newest)}"
+    return ""
+
+
+def _local_work(top: Path, facts: dict, has_remote: bool | None) -> None:
+    """Use only local remote-tracking refs. Keep even fresh commits visible to cleanup warnings."""
+    now = time.time()
+    issues, ahead = facts["unsaved"], facts["ahead"]
+    refs = core.git(top, "for-each-ref", "--format=%(refname:strip=2) %(objectname)", "refs/heads")
+    tips = dict(line.split() for line in refs.splitlines())
+    facts["local"] = set(tips)
+    listed = core.git(top, "worktree", "list", "--porcelain", "-z")
+    folders, detached = [], {}
+    for record in listed.rstrip("\0").split("\0\0"):
+        fields = dict(field.partition(" ")[::2] for field in record.split("\0"))
+        folder = Path(fields["worktree"])
+        branch = fields.get("branch", "").removeprefix("refs/heads/")
+        # A builder may have switched branches since its folder was named.
+        facts["worktrees"].add("worktree-" + folder.name)
+        if branch:
+            facts["worktrees"].add(branch)
+            folders.append(folder)
+        elif "detached" in fields:
+            folders.append(folder)
+            detached[str(folder)] = fields["HEAD"]
+    if has_remote is False:
+        issues.append(("", "has no remote", "check where to back up this repo with the owner"))
+        return
+    registered = set(folders)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        jobs = {folder: pool.submit(_dirty, folder, now, registered) for folder in folders}
+        for folder, job in jobs.items():
+            try:
+                if what := job.result():
+                    fix = "review and commit the files, or ask the owner before deleting them"
+                    if str(folder) in detached:
+                        fix = "create a branch here, then " + fix
+                    issues.append((str(folder), what, fix))
+            except (OSError, KitError) as exc:
+                fix = "check the folder and rerun nh check" if folder.exists() else (
+                    "restore the folder if moved, or run git worktree prune if gone")
+                issues.append((str(folder), f"could not check local files ({exc})", fix))
+    if facts["remote"] is None:
+        issues.append(("", "unpushed commits unknown", "check the remote and rerun nh check"))
+        return
+    # Deleted branches can linger locally until the next prune.
+    origin = core.git(top, "for-each-ref", "--format=%(refname:strip=3)", "refs/remotes/origin")
+    exclude = [f"--exclude=origin/{b}" for b in origin.splitlines() if b not in facts["remote"]]
+    merged = {pr.get("headRefOid") for pr in (facts["prs"] or {}).values() if pr["state"] == "MERGED"}
+    # One walk rules out all backed-up tips before counting each remaining branch.
+    local = set(core.git(top, "rev-list", "--branches", *detached.values(),
+                         "--not", *exclude, "--remotes").splitlines())
+    for branch, sha in (tips | detached).items():
+        if sha not in local or sha in merged:
+            continue
+        stamps = [int(row.split()[0]) for row in core.git(top, "rev-list", "--timestamp", sha,
+                                                         "--not", *exclude, "--remotes").splitlines()]
+        if stamps:
+            age = now - max(stamps)
+            ahead[branch] = (f"{len(stamps)} unpushed commit{'s' if len(stamps) != 1 else ''}, newest {_age(age)}", age)
+
+    # Detached commits and files share one folder finding.
+    for i, (item, what, fix) in enumerate(issues):
+        if item in detached and item in ahead:
+            commits, age = ahead.pop(item)
+            if age > DAY:
+                issues[i] = (item, f"{what} and {commits}", fix + ". Save the commits on a branch and push it")
+
+
 def _facts(top: Path, base: str, gh, fetch: bool = False, fetched: Future | None = None) -> dict:
     """What GitHub and git say about a repo: its PRs (any state), its branches on GitHub (None when unknown) and here,
     the working folders in use, and the base branch's history since the repo took up nearly-headless (for unreviewed).
     Speed: the three questions to GitHub and the history are asked at the same time; `fetched` is a git fetch still
     running, which only what reads the fetched branches waits for."""
     facts = {"prs": None, "remote": None, "error": [], "top": top, "gh": gh, "base": base, "refs": {}}
-    has_remote = bool(core.git(top, "remote", check=False))
+    try:
+        has_remote = bool(core.git(top, "remote"))
+    except (KitError, OSError) as exc:
+        facts["error"].append(f"git remotes could not be read ({exc})")
+        has_remote = None
 
     def history() -> str:
         if fetched is not None:
@@ -312,14 +414,13 @@ def _facts(top: Path, base: str, gh, fetch: bool = False, fetched: Future | None
         if heads.returncode:
             facts["error"].append("GitHub's branches could not be read (" + heads.stderr.strip()[-200:] + ")")
         else:
-            facts["remote"] = {x.split("refs/heads/", 1)[1] for x in heads.stdout.splitlines() if "refs/heads/" in x}
-    facts["local"] = set(core.git(top, "for-each-ref", "--format=%(refname:short)", "refs/heads",
-                                  check=False).splitlines())
-    listed = core.git(top, "worktree", "list", "--porcelain", check=False).splitlines()
-    # a builder's folder keeps the branch it was made with in its name (agent-<id> for worktree-agent-<id>), even after
-    # the builder switched to its piece's branch
-    facts["worktrees"] = {x[18:] for x in listed if x.startswith("branch refs/heads/")} | \
-        {"worktree-" + Path(x[9:]).name for x in listed if x.startswith("worktree ")}
+            facts["remote"] = {ref.removeprefix("refs/heads/"): sha for sha, ref in
+                               (line.split() for line in heads.stdout.splitlines() if "refs/heads/" in line)}
+    facts.update(local=set(), worktrees=set(), unsaved=[], ahead={})
+    try:
+        _local_work(top, facts, has_remote)
+    except (OSError, KitError) as exc:
+        facts["unsaved"].append(("", f"could not check local work ({exc})", "check git and rerun nh check"))
     return facts
 
 
@@ -537,6 +638,15 @@ def look_alike(pieces: list[tuple[str, dict]]) -> list[tuple[tuple[str, dict], t
 
 # ---------------------------------------------------------------- the check
 
+def _outside_base(facts: dict, tip: str) -> bool:
+    """Only allow cleanup when local objects prove the live base contains this tip."""
+    base = facts["remote"].get(facts["base"])
+    return not base or core.run(
+        ["git", "-C", str(facts["top"]), "merge-base", "--is-ancestor", tip, base],
+        env=os.environ | {"GIT_NO_LAZY_FETCH": "1"},
+    ).returncode != 0
+
+
 def _pieces(name: str, product: str, r: work.Repo, facts: dict, today: date) -> tuple[list[dict], list[dict], set]:
     """Problems with one list's pieces, its questions, and the branches and PRs its pieces account for."""
     found, d = [], r.dir / product
@@ -578,18 +688,38 @@ def _pieces(name: str, product: str, r: work.Repo, facts: dict, today: date) -> 
             elif not is_open and pr["state"] == "OPEN":
                 add("github", pid, f"is {st} but PR #{n} is still open",
                     f"gh pr close {n}, or reopen the piece: {set_} {pid} --state ready")
-        if is_open and x["branch"] and remote is not None and x["branch"] not in remote | facts["local"]:
+        if is_open and x["branch"] and remote is not None and x["branch"] not in remote.keys() | facts["local"]:
             add("github", pid, f"records branch {x['branch']}, which exists neither on GitHub nor here",
                 f"{set_} {pid} --branch \"\"", {"piece": pid, "set": {"branch": ""}})
         if st == "merged":  # merged means torn down: no branch here or on GitHub, no worktree
-            heads = {x["branch"]} | {(prs or {}).get(n, {}).get("headRefName") or "" for n in numbers}
+            linked = [(prs or {}).get(n, {}) for n in numbers]
+            heads = {x["branch"]} | {pr.get("headRefName") or "" for pr in linked}
+            merged = {(pr.get("headRefName"), pr.get("headRefOid")) for pr in linked if pr.get("state") == "MERGED"}
             for b in sorted(h for h in heads if h and h != facts["base"] and h not in KEEP):
                 left = [w for w, there in (("a worktree", b in facts["worktrees"]), ("a local branch", b in facts["local"]),
                                            ("a branch on GitHub", remote is not None and b in remote)) if there]
                 if left:
                     claimed.add(b)  # flagged here, not again as a leftover branch
+                    if remote is None and b in facts["local"]:
+                        add("teardown", pid, f"is merged but {b} has unknown push status",
+                            "check the remote and rerun nh check before cleanup")
+                        continue
+                    tip = (remote or {}).get(b)
+                    if tip and (b, tip) not in merged and _outside_base(facts, tip):
+                        what = f"GitHub branch {b} has commits beyond the merged PR"
+                        if b in facts["ahead"]:
+                            what += f" and locally has {facts['ahead'][b][0]}"
+                        add("teardown", pid, what, "review the commits before deleting anything")
+                        found[-1]["branch"] = b
+                        continue
+                    if b in facts.get("ahead", {}):
+                        add("teardown", pid, f"is merged but {b} has {facts['ahead'][b][0]}", PUSH)
+                        found[-1]["branch"] = b
+                        continue
                     add("teardown", pid, f"is merged but {b} still has {', '.join(left)}",
-                        f"tear it down (merge.md): git worktree remove <its folder>; git branch -d {b}; git push "
+                        f"tear it down (merge.md): git worktree remove <its folder>; git branch -d {b} "
+                        f"(if refused after a squash, verify the tip matches the merged PR before git branch -D {b}); "
+                        f"git push "
                         f"origin --delete {b}; then git ls-remote --heads origin {b} prints nothing")
         # state rules
         if st == "merged" and not numbers:
@@ -719,10 +849,11 @@ def repo_problems(s: dict, name: str, only: str | None = None, today: date | Non
     facts = _facts(top, base, gh, fetch, fetched)  # once it returns, the fetch is in
     shared += [_problem("github", name, "", "", e, "check gh auth status and the network, then run nh check again")
                for e in facts["error"]]
-    claimed, all_rows = set(), {}
+    claimed, all_rows, warned = set(), {}, set()
     for product in products:
         problems, rows, mine = _pieces(name, product, r, facts, today)
         claimed |= mine
+        warned.update(p["branch"] for p in problems if p["kind"] == "teardown" and "branch" in p)
         all_rows[product] = rows
         if only is None or product == only:
             found += problems + _memory(s, name, product, str(products[product].get("supervisor") or ""))
@@ -750,8 +881,17 @@ def repo_problems(s: dict, name: str, only: str | None = None, today: date | Non
             shared.append(_problem("git", name, "", f"branch {b}", "is on GitHub with no open PR and no open piece",
                                    f"after the owner's yes: git push origin --delete {b}; or, to keep it: "
                                    f"nh check {name} --ack branch:{b} --reason \"...\""))
+            if b in facts["ahead"]:
+                shared[-1]["what"] += f" and has {facts['ahead'][b][0]}"
+                shared[-1]["fix"] = PUSH
+                warned.add(b)
+    for b, (what, age) in facts["ahead"].items():
+        if age > DAY and b not in warned:
+            item, fix = (f"branch {b}", PUSH) if b in facts["local"] else (b, "create a branch here, then " + PUSH)
+            shared.append(_problem("unsaved", name, "", item, what, fix))
+    shared += [_problem("unsaved", name, "", *issue) for issue in facts["unsaved"]]
     for b in sorted(facts["local"]):
-        if b.startswith("worktree-agent-") and b not in facts["worktrees"]:
+        if remote is not None and b.startswith("worktree-agent-") and b not in facts["worktrees"] and b not in facts["ahead"]:
             ahead = core.git(top, "rev-list", "--count", b, "--not", f"origin/{base}", check=False)
             if ahead == "0":
                 shared.append(_problem("git", name, "", f"branch {b}", "is left from a builder whose folder is gone",

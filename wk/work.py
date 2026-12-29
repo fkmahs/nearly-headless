@@ -166,7 +166,7 @@ ABOUT_MAX = 400  # characters: a list's about is two or three plain lines, re-re
 
 
 def set_product(r: Repo, name: str, supervisor: str | None = None, title: str | None = None,
-                line: str | None = None, about: str | None = None) -> dict:
+                line: str | None = None, about: str | None = None, *, takeover: bool = False) -> dict:
     """Record a product's supervisor chat (a link that opens it), the name the command center shows for it, and its
     about: who the client is, what the work is for and its main goals (nh recall shows it after a compaction). An
     empty value clears it."""
@@ -191,6 +191,10 @@ def set_product(r: Repo, name: str, supervisor: str | None = None, title: str | 
 
     def edit():
         products = r.products()
+        current = products[name].get("supervisor")
+        if current and changes.get("supervisor", current) != current and not takeover:
+            raise KitError(f"{r.name} {name} already has a supervisor: {current}. "
+                           "For a planned handover, rerun with --takeover. Otherwise stop and ask the owner.")
         fields = {k: v for k, v in products[name].items() if k not in changes}
         products[name] = fields | {k: v for k, v in changes.items() if v}
         return ([_write_products(r, products)], f"product {name} " + ", ".join(f"{k}: {v or 'none'}" for k, v in changes.items()),

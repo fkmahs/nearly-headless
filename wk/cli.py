@@ -130,6 +130,7 @@ def parser() -> argparse.ArgumentParser:
                                   "key=\"...\" adds or changes a named extra line, so hours booked --line-key key "
                                   "bill as their own invoice row (key= removes it). Named lines are set with "
                                   "product set only; add refuses key=")
+    s.add_argument("--takeover", action="store_true", help="set: replace or clear an existing supervisor")
     s.add_argument("--supervisor", help="set: the supervisor's chat, as a link that opens it (empty clears it)")
     s.add_argument("--title", help="set: the name the command center shows, e.g. \"AP automation\"")
     s.add_argument("--about", help="set: two or three plain lines on who the client is, what the work is for and its "
@@ -400,7 +401,7 @@ def _product(args, s):
     if args.action == "set":
         if not args.name:
             raise KitError("nh product set needs the product's name")
-        return work.set_product(r, args.name, args.supervisor, args.title, args.line, args.about)
+        return work.set_product(r, args.name, args.supervisor, args.title, args.line, args.about, takeover=args.takeover)
     products = r.products()
     return products, "\n".join(f"{p}: {v.get('line', '')}" + (f"  (supervisor: {v['supervisor']})"
                                                                  if v.get("supervisor") else "")
