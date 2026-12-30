@@ -1,5 +1,28 @@
 #!/bin/sh
 # Run nearly-headless with this checkout first on the path. Git Bash on Windows has no working python3: use py there.
+# A wider check than Python's _may_merge. JSON escapes can hide letters, so leave those
+# and possible PowerShell encoded commands to Python. Never wait for input at a terminal.
+hook=
+if [ "$#" -eq 1 ] && [ "$1" = merge-guard ] && [ ! -t 0 ]; then
+  while IFS= read -r line; do
+    hook="$hook$line
+"
+  done
+  hook="$hook$line"
+  case "$hook" in
+    *[mM][eE][rR][gG][eE]*|*-[eE]*|*'\u00'*) ;;
+    *) exit 0 ;;
+  esac
+fi
+
+launch() {
+  if [ -n "$hook" ]; then
+    printf '%s' "$hook" | "$@"
+    exit $?
+  fi
+  exec "$@"
+}
+
 # When this laptop's settings name another checkout as its kit (`kit = "..."`, written by nh setup), forward to it,
 # so `nh` from this folder on the PATH runs that one. `nh setup` never forwards: it makes this checkout the kit.
 KIT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -10,7 +33,7 @@ if [ -z "$NH_FORWARDED" ] && [ "$1" != "setup" ]; then
     if [ -n "$T" ] && [ -f "$T/bin/nh" ] && [ "$(cd "$T" && pwd -P)" != "$(cd "$KIT" && pwd -P)" ]; then
       NH_FORWARDED="$(cd "$KIT" && (pwd -W 2>/dev/null || pwd))"
       export NH_FORWARDED
-      exec sh "$T/bin/nh" "$@"
+      launch sh "$T/bin/nh" "$@"
     fi
   fi
 fi
@@ -27,4 +50,5 @@ if W="$(cd "$KIT" && pwd -W 2>/dev/null)" && [ -n "$W" ]; then
   KIT="$W"; SEP=";"
   case "$P" in /*) P="$(cygpath -w -p "$P" 2>/dev/null || printf %s "$P")" ;; esac
 fi
-PYTHONPATH="$KIT${P:+$SEP$P}" PYTHONIOENCODING=utf-8 exec "$PY" -P -m wk "$@"
+export PYTHONPATH="$KIT${P:+$SEP$P}" PYTHONIOENCODING=utf-8
+launch "$PY" -P -m wk "$@"
