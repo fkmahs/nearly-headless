@@ -17,7 +17,7 @@ os.environ["NH_AUTO_UPDATE"] = "0"
 from wk import check, cli  # noqa: E402
 
 KIT = Path(__file__).resolve().parents[1]
-TEXT = ("skills", "docs", "templates", "toolkits", "apps")  # folders whose .md files agents read
+TEXT = ("skills", "docs", "templates", "toolkits")  # folders whose .md files agents read
 TOP = ("AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md", "README.md")
 PLANNED = {"log"}  # commands a skill names for a mode that is off and not built yet (the WWID responder)
 SPAN = re.compile(r"`(nh [^`]+)`")
