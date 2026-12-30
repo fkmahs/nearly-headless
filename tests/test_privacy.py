@@ -211,6 +211,22 @@ class Forwarding(unittest.TestCase):
     """bin/nh forwards to the kit the settings name, so `nh` from another folder on PATH runs that clone; bin/wk is
     bin/nh by its first name; and setup never forwards, so it makes the checkout it runs from the kit."""
 
+    def test_windows_tries_py_before_the_store_stub(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, script in (("python3", "echo stub >&2; exit 1"), ("py", '[ "$1" = -c ] && exit 0; echo "$@"; cat; exit 7')):
+                path = Path(tmp) / name
+                path.write_bytes(f"#!/bin/sh\n{script}\n".encode())
+                path.chmod(0o755)
+            env = os.environ | {"OS": "Windows_NT", "NH_FORWARDED": "1",
+                                "PATH": tmp + os.pathsep + os.environ["PATH"]}
+            done = subprocess.run(["sh", "-x", str(KIT / "bin" / "nh"), "version"], input="input",
+                                  text=True, capture_output=True, env=env)
+            self.assertEqual(done.stderr.count("py -c "), 1)
+            self.assertNotIn("python3 -c ", done.stderr)
+            self.assertTrue(done.stdout.startswith("-P "))
+            self.assertEqual(done.returncode, 7)
+            self.assertTrue(done.stdout.endswith("version\ninput"))
+
     def test_merge_guard_skips_ordinary_calls_and_forwards_possible_merges_intact(self):
         with tempfile.TemporaryDirectory() as tmp:
             kit = Path(tmp)

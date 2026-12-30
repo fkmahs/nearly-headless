@@ -501,6 +501,25 @@ class Guard(unittest.TestCase):
                                   capture_output=True, env=env, check=True, cwd=self.tmp)
             self.assertIn('"deny"', done.stdout, command)
 
+    def test_windows_launcher_falls_back_when_py_is_unusable(self):
+        launcher = Path(__file__).resolve().parents[1] / "bin" / "nh"
+        env = os.environ | {"OS": "Windows_NT", "NH_SETTINGS": str(self.settings), "GH_REPO": "",
+                            "PATH": str(self.tmp) + os.pathsep + os.environ["PATH"]}
+        data = json.dumps({"cwd": str(self.app), "tool_name": "Bash", "tool_input": {"command": "gh pr merge 5"}})
+        python = core.posix(Path(sys.executable))
+        fallback = self.tmp / "python3"
+        fallback.write_bytes(f'#!/bin/sh\nexec "{python}" "$@"\n'.encode())
+        fallback.chmod(0o755)
+        for case, script in (("missing runtime", "exit 103"),
+                             ("old Python", f'[ "$1" = -c ] || exit 2\nexec "{python}" -c "import sys; sys.version_info=(3,10); $2"')):
+            with self.subTest(case=case):
+                py = self.tmp / "py"
+                py.write_bytes(f"#!/bin/sh\n{script}\n".encode())
+                py.chmod(0o755)
+                done = subprocess.run(["sh", str(launcher), "merge-guard"], input=data, text=True,
+                                      capture_output=True, env=env, cwd=self.tmp)
+                self.assertIn('"deny"', done.stdout, done.stderr)
+
     def test_bad_input_or_settings_let_the_call_through(self):
         for text in ("", "not json gh pr merge", "[]", "null", '{"tool_name": "Bash", "tool_input": "gh pr merge 7"}',
                      '{"tool_name": "Bash", "tool_input": {"command": ["gh", "pr", "merge"]}}', '{"tool_input": {"x": "merge"}}'):
