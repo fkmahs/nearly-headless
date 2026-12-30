@@ -3,7 +3,7 @@
 # A wider check than Python's _may_merge. JSON escapes can hide letters, so leave those
 # and possible PowerShell encoded commands to Python. Never wait for input at a terminal.
 hook=
-if [ "$1" = merge-guard ] && [ ! -t 0 ]; then
+if [ "$#" -eq 1 ] && [ "$1" = merge-guard ] && [ ! -t 0 ]; then
   while IFS= read -r line; do
     hook="$hook$line
 "
@@ -50,4 +50,5 @@ if W="$(cd "$KIT" && pwd -W 2>/dev/null)" && [ -n "$W" ]; then
   KIT="$W"; SEP=";"
   case "$P" in /*) P="$(cygpath -w -p "$P" 2>/dev/null || printf %s "$P")" ;; esac
 fi
-PYTHONPATH="$KIT${P:+$SEP$P}" PYTHONIOENCODING=utf-8 launch "$PY" -P -m wk "$@"
+export PYTHONPATH="$KIT${P:+$SEP$P}" PYTHONIOENCODING=utf-8
+launch "$PY" -P -m wk "$@"
