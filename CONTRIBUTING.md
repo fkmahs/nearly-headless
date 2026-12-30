@@ -36,6 +36,6 @@ nearly-headless stays generic: no client names, tickets, billing figures or pers
 | `toolkits/netsuite/signin.user.js`, `toolkits/netsuite/tests/signin_browser.js` (the sign-in userscript in a browser) | laptop only: `node toolkits/netsuite/tests/signin_browser.js` (needs Node and Playwright; see the file) |
 | `toolkits/celigo/signin.user.js`, `toolkits/celigo/tests/signin_browser.js` (the integrator.io sign-in userscript in a browser) | laptop only: `node toolkits/celigo/tests/signin_browser.js` (needs Node and Playwright; see the file) |
 | `toolkits/<kit>/` | `python -m unittest discover -s toolkits/<kit>/tests` |
-| `skills/`, `docs/`, `apps/`, `*.md`, `templates/pull_request_template.md` (the kit's own text: word budget, the `nh` commands it names, no old `wk` name, reference files pointed to) | `python -m unittest tests.test_text` |
+| `skills/`, `docs/`, `*.md`, `templates/pull_request_template.md` (the kit's own text: word budget, the `nh` commands it names, no old `wk` name, reference files pointed to) | `python -m unittest tests.test_text` |
 | `wk/__init__.py` (version only), `LICENSE` | none: read the diff |
 | `.github/workflows/`, `tests/test_toolkits.py` (what CI runs to decide what it tests; `nh refresh` reads this row) | the full run: `python -m unittest discover -s tests` on that sha (the PR's own green CI doesn't count) |

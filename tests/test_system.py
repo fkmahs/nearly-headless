@@ -139,7 +139,7 @@ class System(unittest.TestCase):
                     for label in [re.sub(r"<[^>]*>", "", inner).strip()] if re.search(r"(\.\.\.|…|&hellip;)$", label)]
         self.assertEqual(trailing_dots('<button class="btn">Export CSV...</button><a class="btn">Open…</a>'),
                          ["Export CSV...", "Open…"])  # the check still catches one
-        found = [f"{p.relative_to(KIT)}: {label}" for p in [*KIT.glob("wk/*.html"), *KIT.glob("apps/**/*.html")]
+        found = [f"{p.relative_to(KIT)}: {label}" for p in KIT.glob("wk/*.html")
                  for label in trailing_dots(p.read_text(encoding="utf-8"))]
         self.assertEqual(found, [])
 

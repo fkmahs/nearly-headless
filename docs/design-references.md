@@ -1,6 +1,6 @@
 # Design references
 
-What builders read when they make a page: an internal tool page (a form, a table, a review or approval screen, a page served inside a business system, often server-rendered HTML and CSS with little JavaScript), a dashboard or command center like `nh serve`, or a small desktop or artifact app like [answer-deck](../apps/answer-deck/README.md).
+What builders read when they make a page: an internal tool page (a form, a table, a review or approval screen, a page served inside a business system, often server-rendered HTML and CSS with little JavaScript), a dashboard or command center like `nh serve`, or a small desktop or artifact app.
 
 Every reference below is actively maintained, openly licensed, well documented and useful for dense business screens: tables, forms, status, empty and error states. Link to them and use what they teach; don't copy their text or assets into a repo. Checked in November 2026.
 
@@ -22,11 +22,11 @@ Start with CSS transitions and the browser's own [Web Animations API](https://de
 
 | Reference | Use it for | Licence |
 |---|---|---|
-| [Motion](https://motion.dev/) ([repo](https://github.com/motiondivision/motion)) | The one animation library to use when CSS isn't enough: spring physics, drag and swipe gestures, layout changes and staggered lists, for plain JavaScript or React. Small, built on the browser's own animation engine, and very actively maintained. Fits card stacks like answer-deck's and panels that open or reorder on a dashboard. | MIT |
+| [Motion](https://motion.dev/) ([repo](https://github.com/motiondivision/motion)) | The one animation library to use when CSS isn't enough: spring physics, drag and swipe gestures, layout changes and staggered lists, for plain JavaScript or React. Small, built on the browser's own animation engine, and very actively maintained. Fits card stacks and panels that open or reorder on a dashboard. | MIT |
 
 ## House rules
 
-Each one is already how the kit's own pages work ([`wk/page.html`](../wk/page.html), [`apps/answer-deck/answer-deck.html`](../apps/answer-deck/answer-deck.html)); copy from them.
+See [`wk/page.html`](../wk/page.html) for a working example of these rules.
 
 1. **One self-contained HTML file, colours as tokens.** Colours live as CSS variables on `:root`, with a dark set under `@media (prefers-color-scheme: dark)`. Text meets WCAG AA contrast (4.5:1, or 3:1 for large text and for borders and icons that carry meaning) in both.
 2. **Visible focus, real keyboard use.** Use `<button>` and `<a>`; anything else that acts as one gets `role="button"`, `tabindex="0"` and Enter and Space. Focus shows as `:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }`.
