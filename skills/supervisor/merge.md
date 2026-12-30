@@ -2,11 +2,11 @@
 
 ## Before the yes: review by what the change does, two rounds at most
 Review by what a change does, not its file type. Anything that changes what agents or code do (skills, hooks, code, tests, settings, workflows) is reviewed, each round by a fresh read-only subagent (not a fork; it posts nothing):
-1. In T3 Code use `delegate_task` for round 1, **Opus** reviewing Codex builds and **Codex** reviewing Claude builds. Outside T3 Code or without Codex, use fresh **Opus** and disclose the fallback on the PR. Give only PR link, sha and repo. Review the full PR per `brief.md`. Report blockers (broken behaviour, data loss or exposure, bypassed approval, missed goal) and up to three should-fixes. Skip nits. Send blockers and cheap fixes to the builder.
+1. In T3 Code use `delegate_task` for round 1, **Opus** reviewing Codex builds and **Codex** reviewing Claude builds. Outside T3 Code or without Codex, use fresh **Opus** and disclose the fallback on the PR. Give PR link, sha, repo and, for visible page changes, URL, environment and mapped account. Review the full PR per `brief.md`. Report blockers (broken behaviour, data loss or exposure, bypassed approval, missed goal) and up to three should-fixes. Skip nits. Send blockers and cheap fixes to the builder.
 2. Round 2 uses **Sonnet**. Give only the first findings and `git diff <round-1 sha> <new sha>` to verify fixes. If nothing needed fixing, review the full PR.
 3. Never more than two rounds: after round 2, check any last fix yourself; anything left is a risk in the approval request.
 
-Only a pure typo or wording fix that changes no behaviour skips review, and the skip is posted on the PR in one line (`Review skipped: wording only, no behaviour change`). A skill's wording is behaviour: it changes what agents do. Shas that only merge main or bump the version need no new review. Name each reviewer's model on the PR with its findings and their handling.
+Skip review only for wording or typos with no behaviour change. Post on the PR (`Review skipped: wording only, no behaviour change`). A skill's wording is behaviour: it changes what agents do. Shas that only merge main or bump the version need no new review. Name each reviewer's model on the PR with its findings and their handling.
 
 A reviewer of a NetSuite PR bound for production is also briefed with the kit's `toolkits/netsuite/audit.md`. Celigo flow changes: reviewers check proof against, and whoever switches on follows, `toolkits/celigo/changing-flows.md`.
 

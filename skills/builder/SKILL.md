@@ -17,7 +17,7 @@ You do one piece of work as a background agent of your supervisor, then stop. Yo
 Every tool call re-reads your whole context: fewer, smaller calls are faster and cheaper.
 - For chat history, start with the last few messages (`t3_thread_read` with `limit: 5` in T3 Code, the file's tail elsewhere). Read further only if needed.
 - **Data before the browser.** Prove a change with queries, scripts, test output or page text first (a repo's read-only query tool, where its AGENTS.md names one).
-- **The browser is only for what the user sees:** one short final set of screenshots per change, taken with a script, or by a fresh small agent your supervisor runs. Any browser or desktop work follows the supervisor skill's `browser.md` (select the client's browser again before each sign-in check; on a sign-in page, `nh login <repo> <site>`, wait 15 seconds, check again).
+- Follow the [browser and desktop guide](../supervisor/browser.md), including [web reviews](../supervisor/browser.md#web-reviews).
 - **The kit beats memory:** a project memory or note that conflicts with a kit rule loses; follow the kit and flag the conflict to your supervisor.
 - **Batch shell commands** into one call where you can. Where available, load deferred tools together with `ToolSearch` (`select:A,B,C`) and send `update_plan` and `wrap_up` with another tool call, never alone.
 - **Show progress.** At milestones (draft open, tests passing, waiting on CI, blocked), comment `Progress: <what's done, what's next>` on the draft PR. Post proof separately (passed, failed, unknown). For investigations use the finding file. After 15 minutes, also send that line to your supervisor with `SendMessage` or, in T3 Code, `t3_thread_send` to the brief's supervisor thread ID. No interim messages.
