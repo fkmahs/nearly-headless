@@ -276,16 +276,6 @@ def parser() -> argparse.ArgumentParser:
                         "are set), so the reply is right the first time; and one line after a supervisor turn that "
                         "used more than [reply] long_turn (default 40) of its own tool calls")
 
-    s = sub.add_parser("health", help="Is the system healthier on tokens? One table by period, per day, with the "
-                                      "nearly-headless version live and a verdict per measure (read-only)",
-                       description="Read-only, over every Claude Code transcript on this laptop: tokens by type, "
-                                   "calls, context per call, agent runs, wake-ups, reviews, merged PRs, reply-check "
-                                   "rejections and nh refresh uses, for today so far, yesterday, this week, last week "
-                                   "and the previous N full days, each per day, with healthier / worse / flat against "
-                                   "the period before.")
-    s.add_argument("--days", type=int, default=14, help="the long period's length in full days (default 14)")
-    s.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="print JSON instead of the table")
-
     s = sub.add_parser("audit", help="The weekly audit's counts over this laptop's chats (read-only; counts only, "
                                      "never message text)",
                        description="measure: reads every Claude Code chat changed in the last N days, or between "
@@ -966,13 +956,6 @@ def main(argv: list[str] | None = None) -> int:
                 print(dashboard.start(where, args.port))
                 return 0
             dashboard.serve(s, args.port, where)
-            return 0
-        if c == "health":
-            from . import health
-            if args.days < 1:
-                raise KitError("--days must be 1 or more")
-            h = health.health(days=args.days)
-            print(json.dumps(h, indent=2) if args.json else health.text(h))
             return 0
         if c == "audit":
             from . import audit

@@ -505,14 +505,11 @@ class Upkeep(unittest.TestCase):
         finally:
             dashboard.overview = real
 
-    def test_cost_is_a_tab_and_check_github_shows_progress(self):
+    def test_check_github_shows_progress(self):
         import http.client
         import threading
-        from wk import usage
         upkeep.setup(self.settings, "Pat Lee", [f"app={self.app}"], self.skills)
-        real = dashboard.overview, usage.Records.at, usage.app_sessions
-        records = usage.Records(self.tmp / "cache.json")  # never the real ~/.nearly-headless
-        usage.Records.at, usage.app_sessions = (lambda cache=None: records), (lambda: [])
+        real = dashboard.overview
         dashboard.overview = lambda s, fetch=False: {"at": "now", "repos": [], "alerts": [], "attention": [],
                                                      "fetched": fetch}
         server = dashboard.Server(("127.0.0.1", 0), dashboard._handler(dashboard.Cache(settings.load(self.settings)), [""]))
@@ -522,24 +519,16 @@ class Upkeep(unittest.TestCase):
             c = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=15)
             c.request("GET", path)
             r = c.getresponse()
-            return r.status, r.getheader("Location"), r.read().decode()
+            return r.read().decode()
         try:
-            self.assertEqual(get("/usage?weeks=13")[:2], (303, "/#usage/13"))  # old links open the tab
-            self.assertEqual(get("/usage")[:2], (303, "/#usage/2"))
-            status, _, part = get("/usage/part?weeks=13")
-            self.assertEqual(status, 200)
-            self.assertNotIn("<html", part)  # a piece of the page, drawn inside the shell
-            self.assertIn("href='#usage/2'", part)  # the weeks picker stays inside the shell
-            self.assertIn("<b>13 weeks</b>", part)
-            page = get("/")[2]
-            for marker in ('id="v-usage"', '["usage", "Tokens & cost", ""]', "/usage/part?weeks=",
-                           'fetch("/api?fetch=1"', "Checking GitHub", "if (v.busy)", "Another check is still running"):
+            page = get("/")
+            for marker in ('fetch("/api?fetch=1"', "Checking GitHub", "if (v.busy)", "Another check is still running"):
                 self.assertIn(marker, page)
-            self.assertTrue(json.loads(get("/api?fetch=1")[2])["fetched"])  # what the button asks for
+            self.assertTrue(json.loads(get("/api?fetch=1"))["fetched"])  # what the button asks for
         finally:
             server.shutdown()
             server.server_close()
-            dashboard.overview, usage.Records.at, usage.app_sessions = real
+            dashboard.overview = real
 
     def test_a_repo_added_to_the_settings_shows_on_the_next_visit_without_a_restart(self):
         upkeep.setup(self.settings, "Pat Lee", [f"app={self.app}"], self.skills)
