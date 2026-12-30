@@ -35,34 +35,6 @@ h1{font-size:22px;color:var(--ink);margin:0;font-weight:650;letter-spacing:-.01e
 .spin{width:14px;height:14px;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;flex:none;animation:spin .7s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 .top p.failed{color:var(--bad)}
-.loading{display:flex;align-items:center;gap:10px;padding:16px 18px;margin:0 0 16px;background:var(--card);border:1px solid var(--line);border-radius:12px;color:var(--accent);font-weight:600;box-shadow:var(--shadow)}
-.loading[hidden]{display:none}.loading.failed{color:var(--bad);background:var(--bad-bg);border-color:var(--bad)}.loading .btn{margin-left:auto}
-.usage.stale{opacity:.45;pointer-events:none;transition:opacity .2s ease}
-/* Tokens & cost: the tab's content comes from the server (usage.page) */
-.usage .lead{margin:0 0 16px}.usage p{margin:4px 0}.usage .muted{color:var(--muted)}
-.usage section,.usage details{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin:0 0 16px;box-shadow:var(--shadow)}
-.usage h2{font-size:15px;color:var(--ink);margin:0;font-weight:650}
-.usage .hero{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px 24px}
-.usage .stat .k,.usage .stat .d{font-size:12.5px;color:var(--muted)}.usage .stat .v{font-size:28px;font-weight:650;color:var(--ink);font-variant-numeric:tabular-nums;line-height:1.25}
-.usage .head{display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:4px 16px}
-.usage .pick a,.usage .pick b{margin-right:12px}.usage .pick b{color:var(--ink)}
-.usage .persp h3{font-size:12px;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);margin:22px 0 4px;font-weight:650}
-.usage .weeks{--name:190px;--col:230px;overflow-x:auto;direction:rtl}.usage .weeks>table{direction:ltr}  /* rtl: a wide table opens on this week */
-.usage table{width:100%;border-collapse:collapse;font-size:13px;margin-top:8px}
-.usage td,.usage th{text-align:left;padding:6px 10px 6px 0;border-top:1px solid var(--line);white-space:nowrap;vertical-align:baseline;overflow-wrap:normal}
-.usage th{color:var(--muted);font-weight:600;border-top:0}.usage tr.sum td{font-weight:650;color:var(--ink)}
-.usage table.shares{min-width:calc(var(--name) + var(--n) * var(--col));table-layout:fixed;border-collapse:separate;border-spacing:0;margin-top:0;font-size:14px}.usage .shares col.namec{width:var(--name)}
-.usage .shares th,.usage .shares td{padding:7px 0 7px 24px;border-top:1px solid var(--line-2);vertical-align:middle}
-.usage .shares tr:first-child th{border-top:0;vertical-align:bottom;padding-bottom:6px}
-.usage .shares th.name{position:sticky;left:0;z-index:1;background:var(--card);color:var(--ink);font-weight:400;white-space:normal;overflow-wrap:anywhere;padding-left:0;padding-right:12px;box-shadow:16px 0 0 var(--card)}
-.usage .shares th.week{font-weight:400;font-size:12.5px;color:var(--muted)}.usage .shares th.week b{display:block;color:var(--ink);font-size:14px;font-weight:650;font-variant-numeric:tabular-nums}
-.usage .cell{display:grid;grid-template-columns:minmax(24px,1fr) 36px 84px;gap:10px;align-items:center}
-.usage .bar{height:8px;border-radius:4px;background:var(--line-2);overflow:hidden}.usage .bar i{display:block;height:100%;background:var(--accent);border-radius:4px}
-.usage .pct,.usage .usd{text-align:right;font-variant-numeric:tabular-nums}.usage .pct{color:var(--muted);font-size:12.5px}.usage .usd{color:var(--ink)}
-.usage summary{cursor:pointer;font-weight:650;color:var(--ink)}.usage details[open] summary{margin-bottom:8px}
-.usage details h3{font-size:13px;color:var(--ink);margin:16px 0 0}.usage .wrap{overflow-x:auto}
-@media (max-width:640px){.usage section,.usage details{padding:14px}.usage .weeks{--name:92px;--col:118px}.usage .shares th,.usage .shares td{padding-left:10px}
-  .usage .cell{grid-template-columns:auto 1fr;gap:4px 6px}.usage .cell .bar{grid-column:1/-1}}
 .summary{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;margin:0 0 16px;color:var(--muted)}
 .summary b{color:var(--ink);font-variant-numeric:tabular-nums}
 .callout{display:inline-flex;align-items:center;gap:8px;background:var(--wait-bg);color:var(--wait);font-weight:650;border-radius:999px;padding:6px 14px}
@@ -193,7 +165,6 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{text-align:left;p
       <section class="card"><header><h2>Settings on this laptop</h2><span>Change them in the settings files</span></header><div class="body" id="k-settings"></div></section>
       <section class="card"><header><h2>nearly-headless</h2><span id="k-state"></span></header><div class="body" id="k-body"></div></section>
     </section>
-    <section class="view" id="v-usage"><div class="loading" id="u-state" role="status" hidden></div><div class="usage" id="u-body"></div></section>
   </main>
 </div>
 <div class="veil" id="veil" aria-hidden="true"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="m-title">
@@ -261,37 +232,19 @@ document.getElementById("stamp").textContent = `Updated ${D.at}${D.fetched_at ? 
 if (D.saved) document.getElementById("refresh").style.display = "none";
 const kitState = D.kit.restart_failed ? "restart failed" : D.kit.restart ? "restarting" : D.kit.behind ? "update available" : "current";
 document.getElementById("kitfoot").innerHTML = `nearly-headless <b class="${D.kit.behind || D.kit.restart ? "warn" : ""}">${esc(D.kit.version)}</b> · ${kitState}`;
-// a saved copy of the page has no server behind it, so no Tokens & cost tab
-const VIEWS = [["work", "Your work", all.w, "warn"], ["repos", "Repos & PRs", prs.length], ["kit", "nearly-headless", ""], ...(D.saved ? [] : [["usage", "Tokens & cost", ""]])];
+const VIEWS = [["work", "Your work", all.w, "warn"], ["repos", "Repos & PRs", prs.length], ["kit", "nearly-headless", ""]];
 document.getElementById("nav").innerHTML = VIEWS.map(([id, t, n, c]) => `<a href="#${id}" data-view="${id}">${esc(t)}${n !== "" ? `<span class="n ${n && c ? c : ""}">${n}</span>` : ""}</a>`).join("");
 function show() {
-  const [id, arg] = (location.hash || "#work").slice(1).split("/"), v = VIEWS.find(x => x[0] === id) || VIEWS[0];  // old links (#waiting, #hours) land on Your work
+  const [id] = (location.hash || "#work").slice(1).split("/"), v = VIEWS.find(x => x[0] === id) || VIEWS[0];  // old links (#waiting, #hours) land on Your work
   document.querySelectorAll(".view").forEach(s => s.classList.toggle("on", s.id === "v-" + v[0]));
   document.querySelectorAll("nav a").forEach(a => a.classList.toggle("on", a.dataset.view === v[0]));
   document.getElementById("title").textContent = v[1];
   if (v[0] === "work") diagram();
-  if (v[0] === "usage") loadUsage(Math.min(52, Math.max(1, parseInt(arg, 10) || 2)));
 }
 window.addEventListener("hashchange", show);
 // ---------------------------------------------------------------- waiting on the server: a spinner and a plain line
 const SPIN = `<span class="spin" aria-hidden="true"></span>`;
 const why = e => e instanceof TypeError ? "the command center did not answer: is nh serve still running?" : e.message;  // TypeError: no answer at all
-// Tokens & cost: read from this laptop's chat records when the tab opens (it takes a moment), and again for another
-// number of weeks; what shows stays until the new figures are in
-let usageWeeks = 0, usageAsk = 0;
-function loadUsage(weeks) {
-  if (weeks === usageWeeks) return;
-  const ask = ++usageAsk, state = document.getElementById("u-state"), body = document.getElementById("u-body");
-  usageWeeks = weeks;
-  state.className = "loading"; state.hidden = false; state.innerHTML = `${SPIN}<span>Reading the cost of the last ${weeks} weeks…</span>`;
-  body.classList.add("stale");
-  fetch(`/usage/part?weeks=${weeks}`, {cache: "no-store"})
-    .then(r => r.text().then(t => { if (!r.ok) throw new Error(t || `the command center answered ${r.status}`); return t; }))
-    .then(t => { if (ask !== usageAsk) return; body.innerHTML = t; body.classList.remove("stale"); state.hidden = true; })
-    .catch(e => { if (ask !== usageAsk) return; usageWeeks = 0; body.classList.remove("stale"); state.className = "loading failed";
-      state.innerHTML = `<span>The cost figures could not be read: ${esc(why(e))}</span><button class="btn" id="u-retry">Try again</button>`;
-      document.getElementById("u-retry").addEventListener("click", show); });
-}
 // Check GitHub now: the page stays as it is while GitHub is asked, then shows the fresh view
 const refresh = document.getElementById("refresh");
 refresh.addEventListener("click", e => {

@@ -255,7 +255,7 @@ class SupportRecord(unittest.TestCase):
     def test_a_drafted_reply_with_no_piece_write_is_sent_back(self):
         got = self.run_hook(self.turn("Read Sam's email and draft a reply for me", said(DRAFT)))
         self.assertEqual(got["decision"], "block")
-        self.assertIn("missing a piece record", got["reason"])  # nh health counts feedback naming what's missing
+        self.assertIn("missing a piece record", got["reason"])
         self.assertIn("nh piece add", got["reason"])
         self.assertIn("already billed", got["reason"])
         self.assertIn("`--billed-ok` is only for a release or teardown note", got["reason"])

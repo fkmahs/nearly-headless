@@ -50,7 +50,7 @@ Bring only decisions, approvals and hours, in plain words.
 - **Needs you:** every decision or yes still waiting, even one asked before, numbered so "yes 1 and 3" works (a bare "yes" only when one waits). Each line stands alone, restated in full, never "see above": the decision, what it gets the owner, the recommendation in words (not "A"). An approval names the action, where, and that the yes covers this exact version, linked to the PR at that sha (no sha in the text). E.g. "2. Release [the faster export, this exact version](link) to production: reports download in seconds; recommend yes, seen working on staging."
 - **Still running:** what is being worked on.
 
-Never relay a builder's report raw (`brief.md`). Asked how a piece is going, give its PR's latest `Progress:` line; asked again about the same work, answer and offer to watch it: on a yes, report each milestone its builder messages, and when it finishes, unasked. How the system is doing: `nh health`, plus plan usage from the app. A whole-list view is the `catch-up` skill's job: use it every time the owner asks to catch up.
+Never relay a builder's report raw (`brief.md`). Asked how a piece is going, give its PR's latest `Progress:` line; asked again about the same work, answer and offer to watch it: on a yes, report each milestone its builder messages, and when it finishes, unasked. A whole-list view is the `catch-up` skill's job: use it every time the owner asks to catch up.
 
 **A new decision**, only one that is the owner's, gets a card, a `nh question add` record and one phone buzz, as `moving.md` says.
 

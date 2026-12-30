@@ -26,7 +26,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import __version__, check, core, guard, settings, system, turns, upkeep, usage, work
+from . import __version__, check, core, guard, settings, system, turns, upkeep, work
 from .core import KitError
 
 
@@ -551,19 +551,6 @@ def _handler(cache: Cache, notice: list[str]) -> type[BaseHTTPRequestHandler]:
                               f"content='width=device-width,initial-scale=1'><title>{_e(parts[3])} note</title>"
                               f"<style>{NOTE_CSS}</style></head><body><main><a href='/'>Back to the command center</a>"
                               f"<pre>{_e(text)}</pre></main></body></html>").encode(), "text/html; charset=utf-8"
-            elif parts[0] == "usage":  # the Tokens & cost tab's content: /usage/part?weeks=N
-                weeks = (parse_qs(url.query).get("weeks") or ["2"])[0]
-                if parts[1:] != ["part"]:  # an old link to the page it used to be: the tab
-                    self.send_response(303)
-                    self.send_header("Location", f"/#usage/{weeks if weeks.isdigit() else 2}")
-                    self.end_headers()
-                    return
-                kind = "text/html; charset=utf-8"
-                try:
-                    body = usage.page(usage.report(cache.settings.get(), min(52, max(1, int(weeks)))))
-                except (ValueError, OSError, KitError) as exc:  # the tab says why, as plain text
-                    code, body, kind = 500, str(exc), "text/plain; charset=utf-8"
-                body = body.encode()
             else:
                 fetch = parse_qs(url.query).get("fetch") == ["1"]
                 view = noted(cache.get(fetch), notice[0])
