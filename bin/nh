@@ -37,13 +37,13 @@ if [ -z "$NH_FORWARDED" ] && [ "$1" != "setup" ]; then
     fi
   fi
 fi
-# On Windows use py directly when installed. The -P below requires Python 3.11 or newer.
+# Check the Windows launcher before the Store stub. py can be installed without a usable runtime.
+candidates="python3 python3.13 python3.12 python3.11"
+if [ "$OS" = Windows_NT ]; then candidates="py $candidates"; fi
 PY=py
-if [ "$OS" != Windows_NT ] || ! command -v py >/dev/null 2>&1; then
-  for C in python3 python3.13 python3.12 python3.11; do
-    if "$C" -c "import sys; sys.exit(sys.version_info < (3, 11))" >/dev/null 2>&1; then PY="$C"; break; fi
-  done
-fi
+for C in $candidates; do
+  if "$C" -c "import sys; sys.exit(sys.version_info < (3, 11))" >/dev/null 2>&1; then PY="$C"; break; fi
+done
 # The kit goes first on PYTHONPATH, joined the way Python on this platform splits it. Git Bash on Windows hands
 # Python a ":" list of /c/... paths converted, but leaves a mixed one alone, so a kit command started from inside
 # a running one (git running the push hook, nh calling nh) inherits C:\... paths: join those with ";" instead.

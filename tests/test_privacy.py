@@ -213,7 +213,7 @@ class Forwarding(unittest.TestCase):
 
     def test_windows_tries_py_before_the_store_stub(self):
         with tempfile.TemporaryDirectory() as tmp:
-            for name, script in (("python3", "echo stub >&2; exit 1"), ("py", 'echo "$@"; cat; exit 7')):
+            for name, script in (("python3", "echo stub >&2; exit 1"), ("py", '[ "$1" = -c ] && exit 0; echo "$@"; cat; exit 7')):
                 path = Path(tmp) / name
                 path.write_bytes(f"#!/bin/sh\n{script}\n".encode())
                 path.chmod(0o755)
@@ -221,7 +221,8 @@ class Forwarding(unittest.TestCase):
                                 "PATH": tmp + os.pathsep + os.environ["PATH"]}
             done = subprocess.run(["sh", "-x", str(KIT / "bin" / "nh"), "version"], input="input",
                                   text=True, capture_output=True, env=env)
-            self.assertNotIn(" -c ", done.stderr)
+            self.assertEqual(done.stderr.count("py -c "), 1)
+            self.assertNotIn("python3 -c ", done.stderr)
             self.assertTrue(done.stdout.startswith("-P "))
             self.assertEqual(done.returncode, 7)
             self.assertTrue(done.stdout.endswith("version\ninput"))

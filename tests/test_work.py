@@ -1077,11 +1077,15 @@ class Work(unittest.TestCase):
         repo = {"recent": {"nodes": []}, "open": {"nodes": [older]}}
         answer = subprocess.CompletedProcess([], 0, json.dumps([{"data": {"repository": repo}}]))
         run = core.run
-        gh = mock.Mock(side_effect=[answer, subprocess.CompletedProcess([], 124, "", "timeout")])
+        malformed = subprocess.CompletedProcess([], 0, answer.stdout.replace(json.dumps({"path": "wk/b.py"}), "null"))
+        gh = mock.Mock(side_effect=[answer, subprocess.CompletedProcess([], 124, "", "timeout"), malformed])
         with mock.patch.object(core, "run", lambda cmd, *a, **kw: (gh if cmd[0] == "gh" else run)(cmd, *a, **kw)):
             self.assertEqual(work._recall_block(s, mine).count("overlaps PR 7"), 2)
             self.assertEqual(work._recall_block(s, mine).count("open PRs' files are unknown"), 2)
-            self.assertEqual(gh.call_count, 2)
+            brief = work._recall_block(s, mine)
+            self.assertIn("PR status unavailable", brief)
+            self.assertEqual(brief.count("open PRs' files are unknown"), 2)
+            self.assertEqual(gh.call_count, 3)
 
     def test_recall_shows_the_queue_and_why_each_piece_waits(self):
         sid = "local_cccc3333-4444"

@@ -985,7 +985,7 @@ def _recall_list(s: dict, r: Repo, product: str, fields: dict, owner: str, prs: 
         left = deadline - time.monotonic()
         try:
             prs[r.name] = _gh_prs(r.top, left) if left >= 1 else None
-        except (KitError, ValueError, TypeError, KeyError, IndexError):
+        except (KitError, ValueError, TypeError, KeyError, IndexError, AttributeError):
             prs[r.name] = None
     known, files = prs.get(r.name) or (None, None)
     pieces = []
