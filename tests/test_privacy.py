@@ -211,6 +211,19 @@ class Forwarding(unittest.TestCase):
     """bin/nh forwards to the kit the settings name, so `nh` from another folder on PATH runs that clone; bin/wk is
     bin/nh by its first name; and setup never forwards, so it makes the checkout it runs from the kit."""
 
+    def test_merge_guard_skips_ordinary_calls_and_forwards_possible_merges_intact(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            kit = Path(tmp)
+            (kit / "bin").mkdir()
+            (kit / "bin" / "nh").write_text("cat\n", encoding="utf-8")
+            settings = kit / "settings.toml"
+            settings.write_text(f'kit = "{core.posix(kit)}"\n', encoding="utf-8")
+            env = os.environ | {"NH_SETTINGS": str(settings), "NH_FORWARDED": ""}
+            for data in (b'{"command":"ls"}', b'  {\n"command":"MeRgE %s\\\\x"}\n\n', b"x" * 200000 + b"merge"):
+                done = subprocess.run(["sh", str(KIT / "bin" / "nh"), "merge-guard"], input=data,
+                                      capture_output=True, env=env, check=True)
+                self.assertEqual(done.stdout, b"" if b"ls" in data else data)
+
     def test_bin_nh_forwards_to_the_named_kit_and_setup_never_does(self):
         tmp = Path(tempfile.mkdtemp())
         new = tmp / "new kit"

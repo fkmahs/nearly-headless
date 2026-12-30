@@ -489,6 +489,18 @@ class Guard(unittest.TestCase):
             self.assertEqual(self.run_hook("git status && ls -la"), "")
         self.assertFalse(cli._may_merge({"tool_name": "Bash", "tool_input": {"command": "git status"}}))
 
+    @unittest.skipIf(os.name == "nt", "the shell launcher needs sh on PATH")
+    def test_launcher_keeps_escaped_and_encoded_merges(self):
+        launcher = Path(__file__).resolve().parents[1] / "bin" / "nh"
+        env = os.environ | {"NH_SETTINGS": str(self.settings), "GH_REPO": ""}
+        encoded = __import__("base64").b64encode("gh pr merge 5".encode("utf-16-le")).decode()
+        for command in ("gh pr merge 5", "pwsh -EnC " + encoded):
+            hook = {"cwd": str(self.app), "tool_name": "Bash", "tool_input": {"command": command}}
+            data = json.dumps(hook, indent=2).replace("merge", r"m\u0065rge")
+            done = subprocess.run(["sh", str(launcher), "merge-guard"], input=data, text=True,
+                                  capture_output=True, env=env, check=True, cwd=self.tmp)
+            self.assertIn('"deny"', done.stdout, command)
+
     def test_bad_input_or_settings_let_the_call_through(self):
         for text in ("", "not json gh pr merge", "[]", "null", '{"tool_name": "Bash", "tool_input": "gh pr merge 7"}',
                      '{"tool_name": "Bash", "tool_input": {"command": ["gh", "pr", "merge"]}}', '{"tool_input": {"x": "merge"}}'):
