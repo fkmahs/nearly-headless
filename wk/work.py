@@ -903,17 +903,51 @@ def _pr_number(pr: str) -> str:
     return pr.strip().lstrip("#").rstrip("/").rsplit("/", 1)[-1]
 
 
-def _gh_prs(top: Path, wait: float = GH_WAIT) -> dict:
-    """The repo's recent PRs by number, with state and checks. KitError when GitHub doesn't answer in `wait`
-    seconds."""
+# Recent PRs alone can miss an older open PR holding files. Only open PRs need checks and files.
+RECALL_PRS = """
+query($owner:String!, $name:String!, $endCursor:String) {
+  repository(owner:$owner, name:$name) {
+    recent:pullRequests(last:100, orderBy:{field:CREATED_AT, direction:ASC}) { nodes { number state } }
+    open:pullRequests(first:100, states:OPEN, after:$endCursor, orderBy:{field:CREATED_AT, direction:DESC}) {
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        number state isDraft headRefOid baseRefName headRefName files(first:100) { nodes { path } }
+        commits(last:1) { nodes { commit { statusCheckRollup { contexts(first:100) { nodes {
+          __typename ... on StatusContext { state }
+          ... on CheckRun { status conclusion checkSuite { workflowRun { workflow { name } } } }
+        } } } } } }
+      }
+    }
+  }
+}"""
+
+
+def _gh_prs(top: Path, wait: float = GH_WAIT) -> tuple[dict, dict]:
+    """Recent PR states and all open PRs, under one deadline including pagination."""
     try:
-        result = core.run(["gh", "pr", "list", "--state", "all", "--limit", "100", "--json",
-                           "number,state,isDraft,statusCheckRollup,headRefOid,baseRefName"], wait, cwd=str(top))
+        result = core.run(["gh", "api", "graphql", "--paginate", "--slurp", "-F", "owner={owner}",
+                           "-F", "name={repo}", "-f", "query=" + RECALL_PRS], wait, cwd=str(top))
     except OSError as exc:
         raise KitError(f"gh failed: {exc}") from exc
     if result.returncode:
         raise KitError("gh: " + (result.stderr.strip() or "failed"))
-    return {str(x["number"]): x for x in json.loads(result.stdout or "[]")}
+    pages = [page["data"]["repository"] for page in json.loads(result.stdout)]
+    prs = {str(p["number"]): p for p in pages[0]["recent"]["nodes"]}
+    opened = []
+    for page in pages:
+        for p in page["open"]["nodes"]:
+            p["files"] = p["files"]["nodes"]
+            opened.append(p)
+            if str(p["number"]) not in prs:
+                continue
+            rollup = p["commits"]["nodes"][0]["commit"]["statusCheckRollup"]
+            p["statusCheckRollup"] = rollup["contexts"]["nodes"] if rollup else []
+            for check in p["statusCheckRollup"]:
+                run = (check.get("checkSuite") or {}).get("workflowRun")
+                if run:
+                    check["workflowName"] = run["workflow"]["name"]
+            prs[str(p["number"])] = p
+    return prs, pr_files(opened)
 
 
 def _pr_state(pr: dict, top: Path) -> str:
@@ -947,13 +981,13 @@ def _recall_list(s: dict, r: Repo, product: str, fields: dict, owner: str, prs: 
     d = r.dir / product
     rows = [x for x in _read_tsv(d / "pieces.tsv", PIECE_COLUMNS) if x["state"] in OPEN]
     rows.sort(key=lambda x: int(x["rank"]) if x["rank"].isdigit() else 10 ** 6)  # the recommended order first
-    if any(x["pr"] for x in rows) and r.name not in prs:
+    if r.name not in prs and any(x["pr"] or x["queue"] for x in rows):
         left = deadline - time.monotonic()
         try:
             prs[r.name] = _gh_prs(r.top, left) if left >= 1 else None
-        except (KitError, ValueError, TypeError, KeyError):
+        except (KitError, ValueError, TypeError, KeyError, IndexError):
             prs[r.name] = None
-    known = prs.get(r.name)
+    known, files = prs.get(r.name) or (None, None)
     pieces = []
     for x in rows:
         path = d / "notes" / f"{x['id']}.md"
@@ -972,7 +1006,7 @@ def _recall_list(s: dict, r: Repo, product: str, fields: dict, owner: str, prs: 
     except (KitError, OSError, ValueError, KeyError):
         held = []
     try:
-        queue = queue_lines(queue_status(s, r, product, wait=deadline - time.monotonic()))
+        queue = queue_lines(queue_status(s, r, product, prs=files))
     except Exception as exc:  # noqa: BLE001 - the start block must never fail
         queue = [f"Queue: couldn't be read ({_short(str(exc), 120)}): nh piece next {r.name} {product}"]
     fixes, reminders = _to_fix(s, r, product)

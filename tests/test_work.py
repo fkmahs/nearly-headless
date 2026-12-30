@@ -703,7 +703,7 @@ class Work(unittest.TestCase):
         held = [{"resource": "staging", "holder": "p2-export", "items": ["a.py"], "state": "1h left"},
                 {"resource": "staging", "holder": "someone-else", "items": ["b.py"], "state": "1h left"}]
         hook = {"session_id": sid, "cwd": str(self.tmp)}
-        with mock.patch.object(work, "_gh_prs", return_value=prs), mock.patch.object(work, "turn_rows",
+        with mock.patch.object(work, "_gh_prs", return_value=(prs, {})), mock.patch.object(work, "turn_rows",
                                                                                        return_value=held):
             heads = {src: self.recall(hook | {"source": src})[1].splitlines()[0]
                      for src in ("startup", "resume", "compact", "clear")}
@@ -736,7 +736,7 @@ class Work(unittest.TestCase):
         with note.open("a", encoding="utf-8") as f:  # a date typed in brackets before the name still counts
             f.write("- 2026-01-03: (2026-01-03) Pat: bracketed call\n")
         self.wk("question", "answer", "acme", "reports", "Q1", "yes, merge")  # wk writes "Owner answered Q1 (...)"
-        with mock.patch.object(work, "_gh_prs", return_value={}) as gh:  # GitHub answered, without PR 7
+        with mock.patch.object(work, "_gh_prs", return_value=({}, {})) as gh:  # GitHub answered, without PR 7
             out = self.recall(hook | {"source": "compact"})[1]
         self.assertLessEqual(gh.call_args[0][1], work.GH_WAIT)  # within the one shared deadline
         self.assertIn("· PR 7 (unknown)", out)
@@ -929,7 +929,7 @@ class Work(unittest.TestCase):
         (self.app / "billing" / "client.toml").write_text("", encoding="utf-8")  # no coverage_from: the owner's
         hook = {"session_id": sid, "cwd": str(self.tmp), "source": "startup"}
         no = mock.Mock(side_effect=AssertionError("network at start"))
-        with mock.patch.object(work, "_gh_prs", return_value={}), mock.patch.object(check, "_gh", no), \
+        with mock.patch.object(work, "_gh_prs", return_value=({}, {})), mock.patch.object(check, "_gh", no), \
                 mock.patch.object(check, "runs", no), mock.patch.object(check, "secrets", no), \
                 mock.patch.object(check.usage, "memory", no), mock.patch.object(check, "_facts", no):
             out = self.recall(hook)[1]
@@ -947,7 +947,7 @@ class Work(unittest.TestCase):
         for i in range(4, 80):
             rows.append("\t".join([f"P{i}", f"Piece number {i}", "todo"] + [""] * 8))  # no note: a to-fix line
         (d / "pieces.tsv").write_text("\n".join(rows) + "\n", encoding="utf-8")
-        with mock.patch.object(work, "_gh_prs", return_value={}):
+        with mock.patch.object(work, "_gh_prs", return_value=({}, {})):
             out = self.recall(hook)[1]
         self.assertLessEqual(len(out), work.RECALL_CAP + 1)
         self.assertIn("- P1 building: Faster export", out)
@@ -1067,13 +1067,28 @@ class Work(unittest.TestCase):
             with self.assertRaises(work.KitError):
                 settings.builders_per_list({"builders_per_list": bad})
 
+    def test_recall_shares_prs_with_every_queue(self):
+        self.queued_list()
+        self.wk("piece", "queue", "acme", "reports", "P2")
+        s = settings.load(self.settings)
+        r = work.Repo(s, "acme")
+        mine = [(r, "reports", {})] * 2
+        older = {"number": 7, "headRefName": "other", "files": {"nodes": [{"path": "wk/b.py"}]}}
+        repo = {"recent": {"nodes": []}, "open": {"nodes": [older]}}
+        answer = subprocess.CompletedProcess([], 0, json.dumps([{"data": {"repository": repo}}]))
+        run = core.run
+        gh = mock.Mock(side_effect=[answer, subprocess.CompletedProcess([], 124, "", "timeout")])
+        with mock.patch.object(core, "run", lambda cmd, *a, **kw: (gh if cmd[0] == "gh" else run)(cmd, *a, **kw)):
+            self.assertEqual(work._recall_block(s, mine).count("overlaps PR 7"), 2)
+            self.assertEqual(work._recall_block(s, mine).count("open PRs' files are unknown"), 2)
+            self.assertEqual(gh.call_count, 2)
+
     def test_recall_shows_the_queue_and_why_each_piece_waits(self):
         sid = "local_cccc3333-4444"
         self.wk("product", "set", "acme", "reports", "--supervisor", f"claude://claude.ai/epitaxy/{sid}")
         self.queued_list()
         self.wk("piece", "queue", "acme", "reports", "P3,P2")
-        with mock.patch.object(work, "open_pr_files", return_value={}), mock.patch.object(work, "_gh_prs",
-                                                                                           return_value={}):
+        with mock.patch.object(work, "_gh_prs", return_value=({}, {})):
             out = self.recall({"session_id": sid, "cwd": str(self.tmp), "source": "startup"})[1]
         self.assertIn("Queue, approved by the owner (1 builder running;", out)
         self.assertIn("1. P3 Fix totals: waits: overlaps P1, being built (wk/a.py)", out)

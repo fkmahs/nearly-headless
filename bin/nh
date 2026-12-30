@@ -37,11 +37,13 @@ if [ -z "$NH_FORWARDED" ] && [ "$1" != "setup" ]; then
     fi
   fi
 fi
-# Python 3.11 or newer: python3, else a newer one installed beside an older system python3, else py (Windows).
+# On Windows use py directly when installed. The -P below requires Python 3.11 or newer.
 PY=py
-for C in python3 python3.13 python3.12 python3.11; do
-  if "$C" -c "import sys; sys.exit(sys.version_info < (3, 11))" >/dev/null 2>&1; then PY="$C"; break; fi
-done
+if [ "$OS" != Windows_NT ] || ! command -v py >/dev/null 2>&1; then
+  for C in python3 python3.13 python3.12 python3.11; do
+    if "$C" -c "import sys; sys.exit(sys.version_info < (3, 11))" >/dev/null 2>&1; then PY="$C"; break; fi
+  done
+fi
 # The kit goes first on PYTHONPATH, joined the way Python on this platform splits it. Git Bash on Windows hands
 # Python a ":" list of /c/... paths converted, but leaves a mixed one alone, so a kit command started from inside
 # a running one (git running the push hook, nh calling nh) inherits C:\... paths: join those with ";" instead.
