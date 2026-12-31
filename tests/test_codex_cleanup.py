@@ -27,13 +27,15 @@ class Cleanup(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, CODEX_HOME=str(home)))
         with closing(sqlite3.connect(self.t3)) as db:
             db.executescript("""
-                CREATE TABLE orchestration_v2_projection_threads(thread_id, archived_at, deleted_at);
-                CREATE TABLE orchestration_v2_projection_provider_threads(thread_id, driver, payload_json);
+                CREATE TABLE orchestration_v2_projection_threads(thread_id, archived_at, deleted_at, payload_json);
+                CREATE TABLE orchestration_v2_projection_subagents(thread_id, child_thread_id, status, completed_at);
+                CREATE TABLE orchestration_v2_projection_provider_threads(thread_id, driver, payload_json, status);
             """)
         with closing(sqlite3.connect(self.codex)) as db:
             db.execute("CREATE TABLE threads(id, archived, originator, source)")
+            db.execute("CREATE TABLE thread_spawn_edges(parent_thread_id, child_thread_id)")
         script = home / "fake.py"
-        script.write_text("""
+        script.write_text('''
 import sqlite3, sys
 from pathlib import Path
 home = Path(__file__).parent
@@ -46,8 +48,10 @@ if ident == "locked":
     sys.exit(1)
 if ident != "unchanged":
     with sqlite3.connect(home / "state_5.sqlite") as db:
-        db.execute("UPDATE threads SET archived = 1 WHERE id = ?", (ident,))
-""")
+        db.execute("""WITH RECURSIVE family(id) AS (
+            SELECT ? UNION SELECT child_thread_id FROM thread_spawn_edges JOIN family ON parent_thread_id=id
+        ) UPDATE threads SET archived = 1 WHERE id IN family""", (ident,))
+''')
         launcher = home / ("codex.cmd" if os.name == "nt" else "codex")
         prefix, args = ("@echo off", "%*") if os.name == "nt" else ("#!/bin/sh", '"$@"')
         launcher.write_text(f'{prefix}\n"{sys.executable}" "{script}" {args}\n')
@@ -57,14 +61,90 @@ if ident != "unchanged":
     def chat(self, ident, stamp="today", driver="codex", archived=0, deleted=None):
         with closing(sqlite3.connect(self.t3)) as db, db:
             key = db.execute("SELECT count(*) FROM orchestration_v2_projection_threads").fetchone()[0]
-            db.execute("INSERT INTO orchestration_v2_projection_threads VALUES (?, ?, ?)", (key, stamp, deleted))
+            db.execute("INSERT INTO orchestration_v2_projection_threads VALUES (?, ?, ?, ?)",
+                       (key, stamp, deleted, json.dumps({"settledOverride": "settled"})))
             payload = json.dumps({"nativeThreadRef": {"nativeId": ident}})
             if driver:
-                db.execute("INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?, ?)",
+                db.execute("INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?, ?, 'idle')",
                            (key, driver, payload))
         with closing(sqlite3.connect(self.codex)) as db, db:
             db.execute("INSERT INTO threads SELECT ?, ?, '', '' WHERE NOT EXISTS (SELECT 1 FROM threads WHERE id=?)",
                        (ident, archived, ident))
+
+        return key
+
+    def link(self, parent, child, helper=None, driver="codex"):
+        key = self.chat(child, stamp=None, driver=driver)
+        with closing(sqlite3.connect(self.codex)) as db, db:
+            db.execute("INSERT INTO thread_spawn_edges VALUES (?, ?)", (parent, child))
+        if helper:
+            with closing(sqlite3.connect(self.t3)) as db, db:
+                db.execute("""INSERT INTO orchestration_v2_projection_subagents
+                              SELECT thread_id, ?, ?, ? FROM orchestration_v2_projection_provider_threads
+                              WHERE json_extract(payload_json, '$.nativeThreadRef.nativeId') = ?""",
+                           (key, helper, "today" if helper == "completed" else None, parent))
+
+    def check_held(self):
+        tail = " 0 chats in Codex. Skipped 1 because linked chats are still open. Will retry next time."
+        self.check_line("Would archive" + tail, "--dry-run")
+        self.check_line("Archived" + tail)
+        self.assertFalse(self.calls.exists())
+
+    def test_finished_helper_goes_with_parent(self):
+        self.chat("parent")
+        self.link("parent", "helper", "completed")
+        self.check_line("Would archive 1 chat in Codex.", "--dry-run")
+        self.check_line("Archived 1 chat in Codex.")
+        self.assertEqual(self.calls.read_text().splitlines(), ["parent"])
+        with closing(sqlite3.connect(self.codex)) as db:
+            self.assertEqual(db.execute("SELECT sum(archived) FROM threads").fetchone(), (2,))
+
+    def test_working_helper_holds_parent(self):
+        self.chat("parent")
+        self.link("parent", "helper", "running")
+        self.check_held()
+
+    def test_separate_settled_chat_holds_parent(self):
+        self.chat("parent")
+        self.link("parent", "separate")
+        self.check_held()
+
+    def test_grandchild_holds_parent(self):
+        self.chat("parent")
+        self.link("parent", "helper", "completed")
+        self.link("helper", "working", "running")
+        self.check_held()
+
+    def test_unknown_chat_holds_parent(self):
+        self.chat("parent")
+        self.link("parent", "unknown", driver=None)
+        self.check_held()
+
+    def test_link_added_before_archive(self):
+        self.chat("parent")
+        def add_link(program):
+            self.link("parent", "new", driver=None)
+            return "unused"
+        with patch("wk.codex_cleanup.shutil.which", side_effect=add_link):
+            self.check_line("Archived 0 chats in Codex. Skipped 1 because linked chats are still open. "
+                            "Will retry next time.")
+        self.assertFalse(self.calls.exists())
+
+    def test_two_eligible_chats_counted_once_each(self):
+        self.chat("first")
+        self.chat("second")
+        with closing(sqlite3.connect(self.codex)) as db, db:
+            db.execute("INSERT INTO thread_spawn_edges VALUES ('first', 'second')")
+        self.check_line("Would archive 2 chats in Codex.", "--dry-run")
+        self.check_line("Archived 2 chats in Codex.")
+        self.assertEqual(self.calls.read_text().splitlines(), ["first"])
+
+    def test_missing_links_stop_cleanup(self):
+        self.chat("parent")
+        with closing(sqlite3.connect(self.codex)) as db:
+            db.execute("ALTER TABLE thread_spawn_edges RENAME TO old")
+        self.check_line("Skipped: Codex's records have changed, so the Codex clean-up can't read them.", status=1)
+        self.assertFalse(self.calls.exists())
 
     def check_line(self, expected, *args, status=0):
         with redirect_stdout(io.StringIO()) as output:

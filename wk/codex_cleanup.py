@@ -13,24 +13,64 @@ def _read(path, query, params=()):
         return db.execute(query, params).fetchall()
 
 
-def _eligible(path):
+def _references(path):
     rows = _read(path, """
-        SELECT json_extract(p.payload_json, '$.nativeThreadRef.nativeId'), t.archived_at, t.deleted_at
+        SELECT json_extract(p.payload_json, '$.nativeThreadRef.nativeId'), t.archived_at, t.deleted_at,
+               CASE WHEN s.status = 'completed' AND s.completed_at IS NOT NULL AND p.status = 'idle'
+                     AND json_extract(t.payload_json, '$.settledOverride') = 'settled'
+                    THEN json_extract(parent.payload_json, '$.nativeThreadRef.nativeId') END
         FROM orchestration_v2_projection_provider_threads p
         LEFT JOIN orchestration_v2_projection_threads t ON t.thread_id = p.thread_id
+        LEFT JOIN orchestration_v2_projection_subagents s ON s.child_thread_id = t.thread_id
+        LEFT JOIN orchestration_v2_projection_provider_threads parent
+          ON parent.thread_id = s.thread_id AND parent.driver = 'codex'
         WHERE p.driver = 'codex'
     """)
-    archived, protected = set(), set()
-    for ident, stamp, deleted in rows:
+    archived = set()
+    helpers = {}
+    for ident, stamp, deleted, parent in rows:
         if ident is None:  # T3 may still be starting this chat.
             continue
         # Only pass plain identifiers to the Windows batch launcher.
         if not isinstance(ident, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]*", ident):
             raise ValueError("Invalid native ID")
-        (archived if stamp and not deleted else protected).add(ident)
-    if rows and not (archived or protected):
+        if stamp and not deleted:
+            archived.add(ident)
+        else:
+            helpers.setdefault(ident, set()).add(parent if not deleted else None)
+    if rows and not (archived or helpers):
         raise ValueError("No native IDs in T3's Codex records")
-    return archived - protected
+    return archived - helpers.keys(), helpers
+
+
+def _plan(path, eligible, helpers):
+    # Codex follows spawn edges even through archived intermediates, not attachment links.
+    rows = _read(path, """
+        SELECT t.id, t.archived, t.originator, t.source, e.parent_thread_id
+        FROM threads t LEFT JOIN thread_spawn_edges e ON e.child_thread_id = t.id
+        UNION ALL
+        SELECT child_thread_id, NULL, NULL, NULL, parent_thread_id FROM thread_spawn_edges
+        WHERE NOT EXISTS (SELECT 1 FROM threads WHERE id = child_thread_id)
+    """)
+    pending = set()
+    parents = {}
+    unsafe = set()
+    for ident, archived, _, _, parent in rows:
+        if parent:
+            parents[ident] = parent
+        if archived == 0 and ident in eligible:
+            pending.add(ident)
+        elif parent and archived != 1 and (archived is None or helpers.get(ident) != {parent}):
+            unsafe.add(ident)
+
+    # Walk up from every unsafe chat, including through closed or finished helpers.
+    held = set()
+    while unsafe:
+        parent = parents.get(unsafe.pop())
+        if parent and parent not in held:
+            held.add(parent)
+            unsafe.add(parent)
+    return pending - held, pending & held
 
 
 def _archive(program, ident):
@@ -46,31 +86,35 @@ def run(dry_run):
     codex = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").resolve() / "state_5.sqlite"
     source = "T3"
     try:
-        eligible = _eligible(t3)
+        refs = _references(t3)
         source = "Codex"
-        rows = _read(codex, "SELECT id, originator, source FROM threads WHERE archived = 0")
-        pending = sorted(eligible.intersection(row[0] for row in rows))
-        if not pending:
+        pending, held = _plan(codex, *refs)
+        if not pending and not held:
             print("Nothing to archive.")
             return 0
-        if dry_run:
-            print(f"Would archive {len(pending)} chat{'s' if len(pending) != 1 else ''} in Codex.")
-            return 0
-
-        program = shutil.which("codex")
-        if not program:
-            print("Skipped: Couldn't find the Codex command.")
-            return 1
+        program = None
         done = busy = 0
-        for ident in pending:
-            source = "T3"
-            if ident not in _eligible(t3):
+        for ident in sorted(pending):
+            if dry_run:
+                done += 1
                 continue
+            if not program:
+                program = shutil.which("codex")
+                if not program:
+                    print("Skipped: Couldn't find the Codex command.")
+                    return 1
+            source = "T3"
+            refs = _references(t3)
             source = "Codex"
-            _archive(program, ident)
+            ready, blocked = _plan(codex, *refs)
+            if ident in blocked:
+                held.add(ident)
+            if ident in ready:
+                _archive(program, ident)
+            # An earlier parent may already have archived this candidate.
             if _read(codex, "SELECT archived FROM threads WHERE id = ?", (ident,)) == [(1,)]:
                 done += 1
-            else:
+            elif ident in ready:
                 busy += 1
     except (sqlite3.Error, ValueError) as exc:
         # The low byte also covers extended SQLite result codes.
@@ -83,8 +127,12 @@ def run(dry_run):
         print("Couldn't run the Codex command.")
         return 1
 
+    verb = "Would archive" if dry_run else "Archived"
     if busy:
-        print(f"Archived {done}; {busy} {'is' if busy == 1 else 'are'} still open in Codex, will retry next time.")
+        line = f"Archived {done}; {busy} {'is' if busy == 1 else 'are'} still open in Codex, will retry next time."
     else:
-        print(f"Archived {done} chat{'s' if done != 1 else ''} in Codex.")
+        line = f"{verb} {done} chat{'s' if done != 1 else ''} in Codex."
+    if held:
+        line += f" Skipped {len(held)} because linked chats are still open. Will retry next time."
+    print(line)
     return 0
