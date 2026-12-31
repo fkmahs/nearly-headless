@@ -4,6 +4,7 @@ import re
 import shutil
 import sqlite3
 import subprocess
+import tomllib
 from contextlib import closing
 from pathlib import Path
 
@@ -15,7 +16,7 @@ def _read(path, query, params=()):
 
 def _references(path):
     rows = _read(path, """
-        SELECT json_extract(p.payload_json, '$.nativeThreadRef.nativeId'), t.archived_at, t.deleted_at,
+        SELECT json_extract(p.payload_json, '$.nativeThreadRef.nativeId'), t.archived_at, t.deleted_at, p.status,
                CASE WHEN s.status = 'completed' AND s.completed_at IS NOT NULL AND p.status = 'idle'
                      AND json_extract(t.payload_json, '$.settledOverride') = 'settled'
                     THEN json_extract(parent.payload_json, '$.nativeThreadRef.nativeId') END
@@ -28,13 +29,13 @@ def _references(path):
     """)
     archived = set()
     helpers = {}
-    for ident, stamp, deleted, parent in rows:
+    for ident, stamp, deleted, status, parent in rows:
         if ident is None:  # T3 may still be starting this chat.
             continue
         # Only pass plain identifiers to the Windows batch launcher.
         if not isinstance(ident, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]*", ident):
             raise ValueError("Invalid native ID")
-        if stamp and not deleted:
+        if stamp and not deleted and status != "active":
             archived.add(ident)
         else:
             helpers.setdefault(ident, set()).add(parent if not deleted else None)
@@ -46,16 +47,16 @@ def _references(path):
 def _plan(path, eligible, helpers):
     # Codex follows spawn edges even through archived intermediates, not attachment links.
     rows = _read(path, """
-        SELECT t.id, t.archived, t.originator, t.source, e.parent_thread_id
+        SELECT t.id, t.archived, e.parent_thread_id
         FROM threads t LEFT JOIN thread_spawn_edges e ON e.child_thread_id = t.id
         UNION ALL
-        SELECT child_thread_id, NULL, NULL, NULL, parent_thread_id FROM thread_spawn_edges
+        SELECT child_thread_id, NULL, parent_thread_id FROM thread_spawn_edges
         WHERE NOT EXISTS (SELECT 1 FROM threads WHERE id = child_thread_id)
     """)
     pending = set()
     parents = {}
     unsafe = set()
-    for ident, archived, _, _, parent in rows:
+    for ident, archived, parent in rows:
         if parent:
             parents[ident] = parent
         if archived == 0 and ident in eligible:
@@ -84,6 +85,16 @@ def _archive(program, ident):
 def run(dry_run):
     t3 = Path.home() / ".t3/userdata/statev2.sqlite"
     codex = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").resolve() / "state_5.sqlite"
+    config = codex.with_name("config.toml")
+    try:
+        if config.exists() and "sqlite_home" in tomllib.loads(config.read_text(encoding="utf-8")):
+            print("Skipped: Codex uses a custom database location.")
+            return 1
+    except (OSError, ValueError):
+        print("Skipped: Couldn't read the Codex configuration.")
+        return 1
+
+    done = busy = 0
     source = "T3"
     try:
         refs = _references(t3)
@@ -93,7 +104,6 @@ def run(dry_run):
             print("Nothing to archive.")
             return 0
         program = None
-        done = busy = 0
         for ident in sorted(pending):
             if dry_run:
                 done += 1
@@ -116,15 +126,17 @@ def run(dry_run):
                 done += 1
             elif ident in ready:
                 busy += 1
-    except (sqlite3.Error, ValueError) as exc:
+    except (sqlite3.Error, ValueError, OSError) as exc:
+        if done:
+            print(f"Archived {done} chat{'s' if done != 1 else ''} in Codex.", end=" ")
+        if isinstance(exc, OSError):
+            print("Couldn't run the Codex command.")
+            return 1
         # The low byte also covers extended SQLite result codes.
         if getattr(exc, "sqlite_errorcode", 0) & 0xff in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
             print(f"{source}'s records are busy. Will retry next time.")
             return 0
-        print(f"Skipped: {source}'s records have changed, so the Codex clean-up can't read them.")
-        return 1
-    except OSError:
-        print("Couldn't run the Codex command.")
+        print(("Stopped: " if done else "Skipped: ") + f"{source}'s records have changed, so the Codex clean-up can't read them.")
         return 1
 
     verb = "Would archive" if dry_run else "Archived"

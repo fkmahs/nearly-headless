@@ -32,7 +32,7 @@ class Cleanup(unittest.TestCase):
                 CREATE TABLE orchestration_v2_projection_provider_threads(thread_id, driver, payload_json, status);
             """)
         with closing(sqlite3.connect(self.codex)) as db:
-            db.execute("CREATE TABLE threads(id, archived, originator, source)")
+            db.execute("CREATE TABLE threads(id, archived)")
             db.execute("CREATE TABLE thread_spawn_edges(parent_thread_id, child_thread_id)")
         script = home / "fake.py"
         script.write_text('''
@@ -58,17 +58,17 @@ if ident != "unchanged":
         launcher.chmod(0o755)
         self.enterContext(patch("wk.codex_cleanup.shutil.which", return_value=str(launcher)))
 
-    def chat(self, ident, stamp="today", driver="codex", archived=0, deleted=None):
+    def chat(self, ident, stamp="today", driver="codex", archived=0, deleted=None, status="idle"):
         with closing(sqlite3.connect(self.t3)) as db, db:
             key = db.execute("SELECT count(*) FROM orchestration_v2_projection_threads").fetchone()[0]
             db.execute("INSERT INTO orchestration_v2_projection_threads VALUES (?, ?, ?, ?)",
                        (key, stamp, deleted, json.dumps({"settledOverride": "settled"})))
             payload = json.dumps({"nativeThreadRef": {"nativeId": ident}})
             if driver:
-                db.execute("INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?, ?, 'idle')",
-                           (key, driver, payload))
+                db.execute("INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?, ?, ?)",
+                           (key, driver, payload, status))
         with closing(sqlite3.connect(self.codex)) as db, db:
-            db.execute("INSERT INTO threads SELECT ?, ?, '', '' WHERE NOT EXISTS (SELECT 1 FROM threads WHERE id=?)",
+            db.execute("INSERT INTO threads SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM threads WHERE id=?)",
                        (ident, archived, ident))
 
         return key
@@ -98,6 +98,39 @@ if ident != "unchanged":
         self.assertEqual(self.calls.read_text().splitlines(), ["parent"])
         with closing(sqlite3.connect(self.codex)) as db:
             self.assertEqual(db.execute("SELECT sum(archived) FROM threads").fetchone(), (2,))
+
+    def test_active_archived_chat_stays_open(self):
+        self.chat("active", status="active")
+        self.check_line("Nothing to archive.")
+        self.assertFalse(self.calls.exists())
+
+    def test_active_archived_helper_holds_parent(self):
+        self.chat("parent")
+        self.link("parent", "helper", "completed")
+        with closing(sqlite3.connect(self.t3)) as db, db:
+            db.execute("UPDATE orchestration_v2_projection_threads SET archived_at = 'today'")
+            db.execute("""UPDATE orchestration_v2_projection_provider_threads SET status = 'active'
+                          WHERE thread_id IN (SELECT child_thread_id FROM orchestration_v2_projection_subagents)""")
+        self.check_held()
+
+    def test_custom_database_location_skips_cleanup(self):
+        self.chat("eligible")
+        self.codex.with_name("config.toml").write_text('sqlite_home = "elsewhere"')
+        self.check_line("Skipped: Codex uses a custom database location.", status=1)
+        self.assertFalse(self.calls.exists())
+
+    def test_partial_progress_survives_command_failure(self):
+        self.chat("first")
+        self.chat("second")
+        from wk.codex_cleanup import _archive
+
+        def interrupt(program, ident):
+            if ident == "second":
+                raise OSError
+            _archive(program, ident)
+
+        with patch("wk.codex_cleanup._archive", side_effect=interrupt):
+            self.check_line("Archived 1 chat in Codex. Couldn't run the Codex command.", status=1)
 
     def test_working_helper_holds_parent(self):
         self.chat("parent")
