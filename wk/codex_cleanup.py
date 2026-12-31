@@ -22,10 +22,14 @@ def _eligible(path):
     """)
     archived, protected = set(), set()
     for ident, stamp, deleted in rows:
+        if ident is None:  # T3 may still be starting this chat.
+            continue
         # Only pass plain identifiers to the Windows batch launcher.
         if not isinstance(ident, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]*", ident):
-            raise ValueError("Missing or invalid native ID")
+            raise ValueError("Invalid native ID")
         (archived if stamp and not deleted else protected).add(ident)
+    if rows and not (archived or protected):
+        raise ValueError("No native IDs in T3's Codex records")
     return archived - protected
 
 
@@ -68,7 +72,11 @@ def run(dry_run):
                 done += 1
             else:
                 busy += 1
-    except (sqlite3.Error, ValueError):
+    except (sqlite3.Error, ValueError) as exc:
+        # The low byte also covers extended SQLite result codes.
+        if getattr(exc, "sqlite_errorcode", 0) & 0xff in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+            print(f"{source}'s records are busy. Will retry next time.")
+            return 0
         print(f"Skipped: {source}'s records have changed, so the Codex clean-up can't read them.")
         return 1
     except OSError:

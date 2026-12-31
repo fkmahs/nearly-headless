@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from contextlib import closing, redirect_stdout
+from functools import partial
 from pathlib import Path
 from unittest.mock import patch
 
@@ -95,6 +96,27 @@ if ident != "unchanged":
     def test_dry_run(self):
         self.chat("preview")
         self.check_line("Would archive 1 chat in Codex.", "--dry-run")
+        self.assertFalse(self.calls.exists())
+
+    def test_starting_chat_does_not_block_an_archive(self):
+        self.chat(None, stamp=None)
+        self.chat("eligible")
+        self.check_line("Archived 1 chat in Codex.")
+        self.assertEqual(self.calls.read_text().splitlines(), ["eligible"])
+
+    def test_no_native_ids_in_codex_rows(self):
+        self.check_line("Nothing to archive.")
+        self.chat(None)
+        self.check_line("Skipped: T3's records have changed, so the Codex clean-up can't read them.", status=1)
+        self.assertFalse(self.calls.exists())
+
+    def test_busy_database_waits_for_next_run(self):
+        self.chat("eligible")
+        for source, path in (("T3", self.t3), ("Codex", self.codex)):
+            with closing(sqlite3.connect(path)) as db:
+                db.execute("BEGIN EXCLUSIVE")
+                with patch("sqlite3.connect", partial(sqlite3.connect, timeout=0)):
+                    self.check_line(f"{source}'s records are busy. Will retry next time.")
         self.assertFalse(self.calls.exists())
 
     def test_changed_records(self):
