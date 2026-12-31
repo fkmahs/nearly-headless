@@ -276,6 +276,9 @@ def parser() -> argparse.ArgumentParser:
                         "are set), so the reply is right the first time; and one line after a supervisor turn that "
                         "used more than [reply] long_turn (default 40) of its own tool calls")
 
+    s = sub.add_parser("codex-cleanup", help="Archive chats in Codex already archived in T3")
+    s.add_argument("--dry-run", action="store_true", help="Count eligible chats without archiving them")
+
     s = sub.add_parser("audit", help="The weekly audit's counts over this laptop's chats (read-only; counts only, "
                                      "never message text)",
                        description="measure: reads every Claude Code chat changed in the last N days, or between "
@@ -920,6 +923,9 @@ def main(argv: list[str] | None = None) -> int:
         return _merge_guard(args)
     if args.cmd == "browser-guard":
         return _browser_guard()
+    if args.cmd == "codex-cleanup":
+        from . import codex_cleanup
+        return codex_cleanup.run(args.dry_run)
     if args.cmd == "version":
         print(__version__)
         return 0
