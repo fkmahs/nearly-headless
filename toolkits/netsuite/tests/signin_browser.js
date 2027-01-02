@@ -257,7 +257,7 @@ const CHALLENGE_URL = "https://1234567.app.netsuite.com/app/login/secure/loginch
   });
 
   // Headless tabs stay visible. Drive the visibility event and the clock independently on a local fake page.
-  async function timedPage(html, hidden = false) {
+  async function timedPage(html, hidden = false, beforeStart = null) {
     const p = await page("https://fake.test/login", html);
     p.hide = (value) => p.evaluate((value) => {
       Object.defineProperty(document, "hidden", {configurable: true, value});
@@ -266,6 +266,7 @@ const CHALLENGE_URL = "https://1234567.app.netsuite.com/app/login/secure/loginch
     await p.clock.install({time: 1000000});
     await p.clock.pauseAt(1001000);
     if (hidden) await p.hide(true);
+    if (beforeStart) await beforeStart(p);
     await p.evaluate(() => { window.__nhSigninTest = true; });
     await p.addScriptTag({content: SCRIPT});
     await p.evaluate(() => { window.__nhSignin.start(() => true); });
@@ -325,6 +326,64 @@ const CHALLENGE_URL = "https://1234567.app.netsuite.com/app/login/secure/loginch
     await p.clock.runFor(15000);
     assert.strictEqual((await state(p)).submits, 1);
     assert.strictEqual(await p.evaluate(() => sessionStorage.getItem("nh-signin-reloads")), null);
+    await p.done();
+  });
+
+  for (const [name, hideAt] of [["already filled", null], ["filled later", 4000], ["filled during the notice", 11000]]) {
+    await test(`visibility: hidden login ${name} clicks once, even after showing again`, async () => {
+      const p = await timedPage(LOGIN, hideAt === null, hideAt === null ? fill : null);
+      if (hideAt !== null) {
+        await p.clock.runFor(hideAt);
+        await p.hide(true);
+        await p.clock.runFor(15000);
+        await fill(p);
+      }
+      await p.clock.runFor(3000);
+      assert.strictEqual((await state(p)).submits, 1, "submitted while hidden");
+      await p.hide(false);
+      await p.clock.runFor(15000);
+      assert.strictEqual((await state(p)).submits, 1, "no second submit or reload");
+      await p.done();
+    });
+  }
+
+  for (const [reason, setup] of [
+    ["error message on the page", () => { document.getElementById("msg").textContent = "Invalid login"; }],
+    ["already tried in this tab", () => sessionStorage.setItem("nh-signin-login", String(Date.now()))],
+  ]) {
+    await test(`visibility: hidden login stops on ${reason}`, async () => {
+      const p = await timedPage(LOGIN, true, async (p) => { await fill(p); await p.evaluate(setup); });
+      await p.clock.runFor(3000);
+      assert.strictEqual(await p.evaluate(() => document.documentElement.dataset.nhSignin), reason + ", sign in yourself");
+      await p.hide(false);
+      await p.clock.runFor(15000);
+      assert.strictEqual((await state(p)).submits, 0);
+      await p.done();
+    });
+  }
+
+  await test("visibility: a fill just before showing the tab cancels the paused reload", async () => {
+    const p = await timedPage(LOGIN);
+    await p.clock.runFor(11000);
+    await p.hide(true);
+    await fill(p);
+    await p.hide(false);
+    await p.clock.runFor(2000);
+    assert.strictEqual((await state(p)).submits, 1);
+    await p.done();
+  });
+
+  await test("visibility: hidden two-factor page saves its one clipboard read for when shown", async () => {
+    const p = await timedPage(twoFactor(), true, (p) => p.evaluate(() => {
+      navigator.clipboard.readText = async () => { window.__reads++; return ""; };
+    }));
+    const attempts = () => p.evaluate(() => [window.__reads, !!sessionStorage.getItem("nh-signin-2fa")]);
+    await p.clock.runFor(60000);
+    assert.deepStrictEqual(await attempts(), [0, false]);
+    await p.hide(false);
+    await p.hide(true);
+    await p.hide(false);
+    assert.deepStrictEqual(await attempts(), [1, true]);
     await p.done();
   });
 

@@ -32,6 +32,7 @@
 
   var WAIT_MS = 10000;  // how long the password manager gets to fill the fields
   var STEP_MS = 250;
+  var HIDDEN_STEP_MS = 1000;
   var ONCE_MS = 120000;  // a step done in this tab within this long is never done again (a failed sign-in reloads)
   var MARK = "nh-signin-";  // sessionStorage key prefix: holds only the time a step was done, or a reload count
   var MAX_RELOADS = 3;  // an unfilled login page is reloaded at most this often per tab ...
@@ -185,15 +186,22 @@
     input.dispatchEvent(new win.Event("change", {bubbles: true}));
   }
 
-  // Count only time in a visible tab. The check returns the delay to its next check, or nothing to stop.
-  function watchVisible(doc, remaining, check) {
-    var until, timer;
+  // Only visible time counts. In the background, an optional login check can still finish the step.
+  function watchVisible(doc, remaining, check, hiddenLogin) {
+    var until = Date.now() + remaining, timer;
     function stop() {
       win.clearTimeout(timer);
       doc.removeEventListener("visibilitychange", changed);
     }
-    function tick() {
+    function tick(resumed) {
+      // Check on return too: a throttled background timer may have missed the last fill.
+      if ((doc.hidden || resumed) && hiddenLogin && hiddenLogin()) {
+        return stop();
+      }
       if (doc.hidden) {
+        if (hiddenLogin) {
+          timer = win.setTimeout(tick, HIDDEN_STEP_MS);
+        }
         return;
       }
       var left = Math.max(0, until - Date.now());
@@ -205,28 +213,26 @@
       }
     }
     function changed() {
+      win.clearTimeout(timer);
       if (doc.hidden) {
-        win.clearTimeout(timer);
         remaining = Math.max(0, until - Date.now());
       } else {
         until = Date.now() + remaining;
-        tick();
       }
+      tick(!doc.hidden);
     }
     doc.addEventListener("visibilitychange", changed);
-    if (!doc.hidden) {
-      changed();
-    }
+    tick();
     return stop;
   }
 
-  function visibleTimeout(doc, ms, action) {
+  function visibleTimeout(doc, ms, action, hiddenLogin) {
     return watchVisible(doc, ms, function (left) {
       if (left) {
         return left;
       }
       action();
-    });
+    }, hiddenLogin);
   }
 
   function focused(doc) {  // the clipboard can be read only while the page has focus; wait for it, once
@@ -235,6 +241,10 @@
     }
     return new Promise(function (resolve) {
       function focus() {
+        if (doc.hidden) {
+          return;
+        }
+        win.removeEventListener("focus", focus);
         stop();
         resolve(true);
       }
@@ -242,7 +252,7 @@
         win.removeEventListener("focus", focus);
         resolve(false);
       });
-      win.addEventListener("focus", focus, {once: true});
+      win.addEventListener("focus", focus);
     });
   }
 
@@ -385,11 +395,31 @@
     var challenge = onChallengePath(loc);
     var last = "no sign-in page";
     var reload = false;
+    function checkLogin() {
+      var f = challenge ? null : loginFields(doc);
+      return f ? login(doc, f) : null;
+    }
+    // A background fill can arrive even during the reload notice. A click or error cancels that reload.
+    function hiddenLogin(finish) {
+      if (challenge) {
+        return null;
+      }
+      return function () {
+        var why = checkLogin();
+        if (!why || why === EMPTY || why === DISABLED) {
+          return false;
+        }
+        finish(why);
+        return true;
+      };
+    }
+    function say(why) {
+      return report(doc, why);
+    }
     return new Promise(function (resolve) {
       watchVisible(doc, WAIT_MS, function (left) {
-        var f = challenge ? null : loginFields(doc);
-        if (f) {
-          last = login(doc, f);  // an error or a click in this tab ends it here, so neither ever reloads
+        last = checkLogin();
+        if (last) {
           if (last !== EMPTY && last !== DISABLED) {
             return resolve(last);
           }
@@ -410,11 +440,11 @@
           return resolve(last);
         }
         return STEP_MS;
-      });
+      }, hiddenLogin(resolve));
     }).then(function (why) {
-      report(doc, why);
+      say(why);
       if (reload) {
-        visibleTimeout(doc, RELOAD_DELAY_MS, function () { win.location.reload(); });
+        visibleTimeout(doc, RELOAD_DELAY_MS, function () { win.location.reload(); }, hiddenLogin(say));
       }
       return why;
     });
