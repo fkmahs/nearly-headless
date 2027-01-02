@@ -143,13 +143,15 @@ class ReplyCheck(unittest.TestCase):
                 stop = self.run_hook(self.hook(self.transcript(*entries, reply="Done.")))
                 self.assertEqual((reminder, stop), ("", None))
 
-    def test_t3_supervisor_keeps_both_hooks_after_compaction_and_unknown_chats_keep_the_old_behavior(self):
+    def test_supervisor_keeps_both_hooks_after_compaction_or_with_an_unknown_thread(self):
         compact = line("user", "This session is being continued", isCompactSummary=True)
-        for thread, entries in (("mcp:main", []), ("mcp:main", [compact]), ("unknown", [])):
+        for thread, entries in (("mcp:main", []), ("mcp:main", [compact]), ("unknown", []), ("thread:delegated-task:", [])):
             with self.subTest(thread=thread, compact=bool(entries)), mock.patch.dict(os.environ, T3CODE_THREAD_ID=thread):
                 path = self.transcript(skill_call("supervisor"), *entries, reply="Done.")
                 self.assertIn("Since you wrote:", self.remind({"transcript_path": str(path)}))
                 self.assertEqual(self.run_hook(self.hook(path))["decision"], "block")
+
+    def test_unknown_chat_without_a_skill_gets_the_reminder_but_no_format_check(self):
         self.assertIn("Since you wrote:", self.remind())
         self.assertIsNone(self.run_hook(self.hook(self.transcript(reply="Done."))))
 
