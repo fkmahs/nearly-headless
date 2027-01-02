@@ -41,6 +41,7 @@ It never holds a turn back. Set the number, or 0 to turn it off:
 from __future__ import annotations
 
 import json
+import os
 import re
 from datetime import datetime
 from pathlib import Path
@@ -54,6 +55,13 @@ def required(s: dict) -> list[str]:
     reply = s.get("reply") if isinstance(s, dict) else None
     marks = reply.get("require") if isinstance(reply, dict) else None
     return [m for m in marks if isinstance(m, str) and m.strip()] if isinstance(marks, list) else []
+
+
+def _reply_parts(s: dict) -> list[str]:
+    """T3 gives delegated Claude chats their own thread instead of a native agent_id."""
+    if re.fullmatch(r"thread:delegated-task:\S+", os.getenv("T3CODE_THREAD_ID", "")):
+        return []
+    return required(s)
 
 
 def records(s: dict) -> bool:
@@ -75,7 +83,7 @@ def long_turn(s: dict) -> int:
 def remind(s: dict, hook: dict | None = None) -> str:
     """One short line naming the required parts, or "" when none are set; then, when the chat's last turn was a
     supervisor's that used more than long_turn of its own tool calls, one line naming the count and the rule."""
-    marks = required(s)
+    marks = _reply_parts(s)
     lines = ["If you are a supervisor, your closing message must include: " + ", ".join(f'"{m}"' for m in marks)
              + "."] if marks else []
     limit, hook = long_turn(s), hook or {}
@@ -351,7 +359,7 @@ def check(hook: dict, s: dict) -> tuple[list[str] | None, str]:
     """(the missing parts, or None when the reply isn't checked; the chat's id). A second stop in the same turn
     (stop_hook_active) is still checked, for the log, but is never sent back."""
     session = str(hook.get("session_id") or "")
-    marks, record = required(s), records(s)
+    marks, record = _reply_parts(s), records(s)
     if not (marks or record) or hook.get("agent_id"):
         return None, session
     if hook.get("hook_event_name") not in (None, "Stop"):

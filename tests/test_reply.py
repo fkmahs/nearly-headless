@@ -34,6 +34,11 @@ def skill_text(name):  # what Claude Code adds after a skill loads (also after t
                                                   f"{name}\n\n# {name.title()}\n"}], isMeta=True)
 
 
+def setUpModule():
+    # The test runner may itself be a delegated chat.
+    unittest.enterModuleContext(mock.patch.dict(os.environ, T3CODE_THREAD_ID=""))
+
+
 class ReplyCheck(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
@@ -129,6 +134,26 @@ class ReplyCheck(unittest.TestCase):
             self.settings.write_text(text, encoding="utf-8")
             self.assertEqual(self.remind(), "")
         self.assertEqual(self.logged(), [])  # the reminder logs nothing
+
+    def test_t3_children_skip_the_reply_format_even_if_they_loaded_the_supervisor_skill(self):
+        for role, entries in (("builder", [skill_call("builder")]), ("reviewer", [skill_call("supervisor")]),
+                              ("helper", [])):
+            with self.subTest(role=role), mock.patch.dict(os.environ, T3CODE_THREAD_ID="thread:delegated-task:" + role):
+                reminder = self.remind()
+                stop = self.run_hook(self.hook(self.transcript(*entries, reply="Done.")))
+                self.assertEqual((reminder, stop), ("", None))
+
+    def test_supervisor_keeps_both_hooks_after_compaction_or_with_an_unknown_thread(self):
+        compact = line("user", "This session is being continued", isCompactSummary=True)
+        for thread, entries in (("mcp:main", []), ("mcp:main", [compact]), ("unknown", []), ("thread:delegated-task:", [])):
+            with self.subTest(thread=thread, compact=bool(entries)), mock.patch.dict(os.environ, T3CODE_THREAD_ID=thread):
+                path = self.transcript(skill_call("supervisor"), *entries, reply="Done.")
+                self.assertIn("Since you wrote:", self.remind({"transcript_path": str(path)}))
+                self.assertEqual(self.run_hook(self.hook(path))["decision"], "block")
+
+    def test_unknown_chat_without_a_skill_gets_the_reminder_but_no_format_check(self):
+        self.assertIn("Since you wrote:", self.remind())
+        self.assertIsNone(self.run_hook(self.hook(self.transcript(reply="Done."))))
 
     def test_another_message_mid_turn_stays_part_of_it_and_after_a_stop_starts_a_new_one(self):
         self.settings.write_text("", encoding="utf-8")
@@ -414,6 +439,13 @@ class SupportRecord(unittest.TestCase):
         docs = tool("mcp__1a59c906-04da-521d-bda7-7f71b9f9e01c__create", title="Meeting notes")
         got = self.run_hook(self.turn("Write up the meeting notes", docs, said("Done.")))
         self.assertIn("(a document review)", got["reason"])
+
+    @mock.patch.dict(os.environ, T3CODE_THREAD_ID="thread:delegated-task:helper")
+    def test_a_t3_child_still_gets_the_same_record_check(self):
+        self.settings.write_text(ON, encoding="utf-8")
+        got = self.run_hook(self.turn("Investigate", tool("WebSearch")))
+        self.assertIn("missing a piece record", got["reason"])
+        self.assertNotIn("Since you wrote:", got["reason"])
 
     def test_the_setting_switches_it(self):
         path = self.turn("Draft a reply to Sam", said(DRAFT))
