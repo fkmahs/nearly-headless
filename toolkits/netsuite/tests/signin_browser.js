@@ -256,6 +256,152 @@ const CHALLENGE_URL = "https://1234567.app.netsuite.com/app/login/secure/loginch
     await p.done();
   });
 
+  // Headless tabs stay visible. Drive the visibility event and the clock independently on a local fake page.
+  async function timedPage(html, hidden = false, beforeStart = null) {
+    const p = await page("https://fake.test/login", html);
+    p.hide = (value) => p.evaluate((value) => {
+      Object.defineProperty(document, "hidden", {configurable: true, value});
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, value);
+    await p.clock.install({time: 1000000});
+    await p.clock.pauseAt(1001000);
+    if (hidden) await p.hide(true);
+    if (beforeStart) await beforeStart(p);
+    await p.evaluate(() => { window.__nhSigninTest = true; });
+    await p.addScriptTag({content: SCRIPT});
+    await p.evaluate(() => { window.__nhSignin.start(() => true); });
+    return p;
+  }
+
+  for (const [name, hideAt, showAgain] of [
+    ["hidden from the start", 0, true],
+    ["hidden partway through the wait", 4125, true],
+    ["hidden during the reload notice", 11000, true],
+    ["never shown", 0, false],
+    ["always visible", null, false],
+  ]) {
+    await test(`visibility: ${name}`, async () => {
+      const p = await timedPage(loginPage(), hideAt === 0);
+      const counts = () => p.evaluate(() => [
+        Number(sessionStorage.loads), Number((sessionStorage["nh-signin-reloads"] || "0").split(":")[0]),
+      ]);
+      try {
+        if (hideAt !== null) {
+          if (hideAt > 0) {
+            await p.clock.runFor(hideAt);
+            await p.hide(true);
+          }
+          const before = await counts();
+          if (hideAt < 10000) {
+            await p.clock.runFor(10000 - hideAt);
+            assert.deepStrictEqual(await counts(), [1, 0], "no retry spent while hidden");
+          }
+          await p.clock.runFor(60000);
+          assert.deepStrictEqual(await counts(), before, "no reload while hidden");
+          if (!showAgain) return;
+          await p.hide(false);
+        }
+        const elapsed = hideAt || 0;
+        if (elapsed < 10000) {
+          await p.clock.runFor(10000 - elapsed - 1);
+          assert.deepStrictEqual(await counts(), [1, 0], "the full visible wait is available");
+          await p.clock.runFor(1);
+        }
+        assert.deepStrictEqual(await counts(), [1, 1], "first reload announced after 10 visible seconds");
+        await p.clock.runFor(12000 - Math.max(elapsed, 10000) - 1);
+        assert.deepStrictEqual(await counts(), [1, 1], "the notice gets two visible seconds");
+        await Promise.all([p.waitForEvent("load", {timeout: 3000}), p.clock.runFor(1)]);
+        assert.deepStrictEqual(await counts(), [2, 1], "exactly one reload");
+      } finally {
+        await p.done();
+      }
+    });
+  }
+
+  await test("visibility: filled on return, clicks once and never reloads", async () => {
+    const p = await timedPage(LOGIN, true);
+    await p.clock.runFor(60000);
+    await p.hide(false);
+    await fill(p);
+    await p.clock.runFor(15000);
+    assert.strictEqual((await state(p)).submits, 1);
+    assert.strictEqual(await p.evaluate(() => sessionStorage.getItem("nh-signin-reloads")), null);
+    await p.done();
+  });
+
+  for (const [name, hideAt] of [["already filled", null], ["filled later", 4000], ["filled during the notice", 11000]]) {
+    await test(`visibility: hidden login ${name} clicks once, even after showing again`, async () => {
+      const p = await timedPage(LOGIN, hideAt === null, hideAt === null ? fill : null);
+      if (hideAt !== null) {
+        await p.clock.runFor(hideAt);
+        await p.hide(true);
+        await p.clock.runFor(15000);
+        await fill(p);
+      }
+      await p.clock.runFor(3000);
+      assert.strictEqual((await state(p)).submits, 1, "submitted while hidden");
+      await p.hide(false);
+      await p.clock.runFor(15000);
+      assert.strictEqual((await state(p)).submits, 1, "no second submit or reload");
+      await p.done();
+    });
+  }
+
+  for (const [reason, setup] of [
+    ["error message on the page", () => { document.getElementById("msg").textContent = "Invalid login"; }],
+    ["already tried in this tab", () => sessionStorage.setItem("nh-signin-login", String(Date.now()))],
+  ]) {
+    await test(`visibility: hidden login stops on ${reason}`, async () => {
+      const p = await timedPage(LOGIN, true, async (p) => { await fill(p); await p.evaluate(setup); });
+      await p.clock.runFor(3000);
+      assert.strictEqual(await p.evaluate(() => document.documentElement.dataset.nhSignin), reason + ", sign in yourself");
+      await p.hide(false);
+      await p.clock.runFor(15000);
+      assert.strictEqual((await state(p)).submits, 0);
+      await p.done();
+    });
+  }
+
+  await test("visibility: a fill just before showing the tab cancels the paused reload", async () => {
+    const p = await timedPage(LOGIN);
+    await p.clock.runFor(11000);
+    await p.hide(true);
+    await fill(p);
+    await p.hide(false);
+    await p.clock.runFor(2000);
+    assert.strictEqual((await state(p)).submits, 1);
+    await p.done();
+  });
+
+  await test("visibility: hidden two-factor page saves its one clipboard read for when shown", async () => {
+    const p = await timedPage(twoFactor(), true, (p) => p.evaluate(() => {
+      navigator.clipboard.readText = async () => { window.__reads++; return ""; };
+    }));
+    const attempts = () => p.evaluate(() => [window.__reads, !!sessionStorage.getItem("nh-signin-2fa")]);
+    await p.clock.runFor(60000);
+    assert.deepStrictEqual(await attempts(), [0, false]);
+    await p.hide(false);
+    await p.hide(true);
+    await p.hide(false);
+    assert.deepStrictEqual(await attempts(), [1, true]);
+    await p.done();
+  });
+
+  await test("visibility: the two-factor focus wait also counts only visible time", async () => {
+    const p = await timedPage(twoFactor() + "<script>document.hasFocus = () => false;</script>");
+    const said = () => p.evaluate(() => document.documentElement.dataset.nhSignin);
+    await p.clock.runFor(4000);
+    await p.hide(true);
+    await p.clock.runFor(60000);
+    await p.hide(false);
+    await p.clock.runFor(5999);
+    assert.strictEqual(await said(), undefined);
+    await p.clock.runFor(1);
+    assert.strictEqual(await said(), "page never had focus, paste the code yourself");
+    assert.strictEqual(await p.evaluate(() => window.__reads), 0);
+    await p.done();
+  });
+
   // Reloading an unfilled login page: each load waits 10 seconds, so these run side by side.
   await Promise.all([
     test("reload: a login page that stays empty reloads exactly 3 times, then stops and says why", async () => {

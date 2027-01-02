@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         nh: NetSuite sign-in
 // @namespace    nearly-headless
-// @version      1.3.0
+// @version      1.3.1
 // @description  After the password manager fills NetSuite's sign-in page (reloading an unfilled one up to 3 times): clicks Log In once, then on the two-factor page pastes a 6-digit code from the clipboard, ticks "trust this device" and submits once. Then stops.
 // @match        https://netsuite.com/*
 // @match        https://*.netsuite.com/*
@@ -15,8 +15,8 @@
 // Two halves, one per page, each acting at most once and then stopping (no retries: repeated tries risk a lockout).
 // Anything unexpected (a clipboard that isn't exactly 6 digits, an error on the page, the same step done in this tab
 // in the last 2 minutes) means: do nothing, leave the page to you. The one exception: a login page whose fields are
-// still empty after 10 seconds (the password manager's fill on page load is flaky) is reloaded, at most 3 times per
-// tab within 5 minutes. A reload submits nothing; never after an error, after Log In was clicked, or on 2FA pages.
+// still empty after 10 seconds in a visible tab is reloaded, at most 3 times per tab within 5 minutes.
+// A reload submits nothing; never after an error, after Log In was clicked, or on 2FA pages.
 //   login     on the login page, once the email and password fields are both filled, click Log In once
 //   fill-2fa  on the two-factor page, read the clipboard; if it is exactly 6 digits, put it in the code field, tick
 //             "trust this device" if it is there, submit once
@@ -32,6 +32,7 @@
 
   var WAIT_MS = 10000;  // how long the password manager gets to fill the fields
   var STEP_MS = 250;
+  var HIDDEN_STEP_MS = 1000;
   var ONCE_MS = 120000;  // a step done in this tab within this long is never done again (a failed sign-in reloads)
   var MARK = "nh-signin-";  // sessionStorage key prefix: holds only the time a step was done, or a reload count
   var MAX_RELOADS = 3;  // an unfilled login page is reloaded at most this often per tab ...
@@ -185,13 +186,73 @@
     input.dispatchEvent(new win.Event("change", {bubbles: true}));
   }
 
+  // Only visible time counts. In the background, an optional login check can still finish the step.
+  function watchVisible(doc, remaining, check, hiddenLogin) {
+    var until = Date.now() + remaining, timer;
+    function stop() {
+      win.clearTimeout(timer);
+      doc.removeEventListener("visibilitychange", changed);
+    }
+    function tick(resumed) {
+      // Check on return too: a throttled background timer may have missed the last fill.
+      if ((doc.hidden || resumed) && hiddenLogin && hiddenLogin()) {
+        return stop();
+      }
+      if (doc.hidden) {
+        if (hiddenLogin) {
+          timer = win.setTimeout(tick, HIDDEN_STEP_MS);
+        }
+        return;
+      }
+      var left = Math.max(0, until - Date.now());
+      var delay = check(left);
+      if (delay && left) {
+        timer = win.setTimeout(tick, Math.min(delay, left));
+      } else {
+        stop();
+      }
+    }
+    function changed() {
+      win.clearTimeout(timer);
+      if (doc.hidden) {
+        remaining = Math.max(0, until - Date.now());
+      } else {
+        until = Date.now() + remaining;
+      }
+      tick(!doc.hidden);
+    }
+    doc.addEventListener("visibilitychange", changed);
+    tick();
+    return stop;
+  }
+
+  function visibleTimeout(doc, ms, action, hiddenLogin) {
+    return watchVisible(doc, ms, function (left) {
+      if (left) {
+        return left;
+      }
+      action();
+    }, hiddenLogin);
+  }
+
   function focused(doc) {  // the clipboard can be read only while the page has focus; wait for it, once
     if (doc.hasFocus()) {
       return Promise.resolve(true);
     }
     return new Promise(function (resolve) {
-      var timer = win.setTimeout(function () { resolve(false); }, WAIT_MS);
-      win.addEventListener("focus", function () { win.clearTimeout(timer); resolve(true); }, {once: true});
+      function focus() {
+        if (doc.hidden) {
+          return;
+        }
+        win.removeEventListener("focus", focus);
+        stop();
+        resolve(true);
+      }
+      var stop = visibleTimeout(doc, WAIT_MS, function () {
+        win.removeEventListener("focus", focus);
+        resolve(false);
+      });
+      win.addEventListener("focus", focus);
     });
   }
 
@@ -320,7 +381,7 @@
     return why;
   }
 
-  // Watch the page for up to 10 seconds; act on the first sign-in page found, at most once, then stop.
+  // Watch for up to 10 visible seconds; act on the first sign-in page found, at most once, then stop.
   function start(guard) {
     var loc = win.location;
     var doc = win.document;
@@ -332,26 +393,45 @@
       return Promise.resolve("not here");
     }
     var challenge = onChallengePath(loc);
-    var until = Date.now() + WAIT_MS;
     var last = "no sign-in page";
     var reload = false;
+    function checkLogin() {
+      var f = challenge ? null : loginFields(doc);
+      return f ? login(doc, f) : null;
+    }
+    // A background fill can arrive even during the reload notice. A click or error cancels that reload.
+    function hiddenLogin(finish) {
+      if (challenge) {
+        return null;
+      }
+      return function () {
+        var why = checkLogin();
+        if (!why || why === EMPTY || why === DISABLED) {
+          return false;
+        }
+        finish(why);
+        return true;
+      };
+    }
+    function say(why) {
+      return report(doc, why);
+    }
     return new Promise(function (resolve) {
-      (function look() {
-        var f = challenge ? null : loginFields(doc);
-        if (f) {
-          last = login(doc, f);  // an error or a click in this tab ends it here, so neither ever reloads
+      watchVisible(doc, WAIT_MS, function (left) {
+        last = checkLogin();
+        if (last) {
           if (last !== EMPTY && last !== DISABLED) {
             return resolve(last);
           }
         } else {
           var c = codeFields(doc, challenge);
           if (c.code) {
-            return fill2fa(doc, c).then(resolve);
+            return resolve(fill2fa(doc, c));
           }
           last = challenge || c.why !== "not a two-factor page" ? c.why + ", enter the code yourself" :
             "no login or code fields found, sign in yourself";
         }
-        if (Date.now() >= until) {
+        if (!left) {
           if (last === EMPTY) {  // only an unfilled login page, never the two-factor page
             var r = reloadOrStop();
             reload = !!r.reload;
@@ -359,12 +439,12 @@
           }
           return resolve(last);
         }
-        win.setTimeout(look, STEP_MS);
-      })();
+        return STEP_MS;
+      }, hiddenLogin(resolve));
     }).then(function (why) {
-      report(doc, why);
+      say(why);
       if (reload) {
-        win.setTimeout(function () { win.location.reload(); }, RELOAD_DELAY_MS);
+        visibleTimeout(doc, RELOAD_DELAY_MS, function () { win.location.reload(); }, hiddenLogin(say));
       }
       return why;
     });
