@@ -256,6 +256,93 @@ const CHALLENGE_URL = "https://1234567.app.netsuite.com/app/login/secure/loginch
     await p.done();
   });
 
+  // Headless tabs stay visible. Drive the visibility event and the clock independently on a local fake page.
+  async function timedPage(html, hidden = false) {
+    const p = await page("https://fake.test/login", html);
+    p.hide = (value) => p.evaluate((value) => {
+      Object.defineProperty(document, "hidden", {configurable: true, value});
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, value);
+    await p.clock.install({time: 1000000});
+    await p.clock.pauseAt(1001000);
+    if (hidden) await p.hide(true);
+    await p.evaluate(() => { window.__nhSigninTest = true; });
+    await p.addScriptTag({content: SCRIPT});
+    await p.evaluate(() => { window.__nhSignin.start(() => true); });
+    return p;
+  }
+
+  for (const [name, hideAt, showAgain] of [
+    ["hidden from the start", 0, true],
+    ["hidden partway through the wait", 4125, true],
+    ["hidden during the reload notice", 11000, true],
+    ["never shown", 0, false],
+    ["always visible", null, false],
+  ]) {
+    await test(`visibility: ${name}`, async () => {
+      const p = await timedPage(loginPage(), hideAt === 0);
+      const counts = () => p.evaluate(() => [
+        Number(sessionStorage.loads), Number((sessionStorage["nh-signin-reloads"] || "0").split(":")[0]),
+      ]);
+      try {
+        if (hideAt !== null) {
+          if (hideAt > 0) {
+            await p.clock.runFor(hideAt);
+            await p.hide(true);
+          }
+          const before = await counts();
+          if (hideAt < 10000) {
+            await p.clock.runFor(10000 - hideAt);
+            assert.deepStrictEqual(await counts(), [1, 0], "no retry spent while hidden");
+          }
+          await p.clock.runFor(60000);
+          assert.deepStrictEqual(await counts(), before, "no reload while hidden");
+          if (!showAgain) return;
+          await p.hide(false);
+        }
+        const elapsed = hideAt || 0;
+        if (elapsed < 10000) {
+          await p.clock.runFor(10000 - elapsed - 1);
+          assert.deepStrictEqual(await counts(), [1, 0], "the full visible wait is available");
+          await p.clock.runFor(1);
+        }
+        assert.deepStrictEqual(await counts(), [1, 1], "first reload announced after 10 visible seconds");
+        await p.clock.runFor(12000 - Math.max(elapsed, 10000) - 1);
+        assert.deepStrictEqual(await counts(), [1, 1], "the notice gets two visible seconds");
+        await Promise.all([p.waitForEvent("load", {timeout: 3000}), p.clock.runFor(1)]);
+        assert.deepStrictEqual(await counts(), [2, 1], "exactly one reload");
+      } finally {
+        await p.done();
+      }
+    });
+  }
+
+  await test("visibility: filled on return, clicks once and never reloads", async () => {
+    const p = await timedPage(LOGIN, true);
+    await p.clock.runFor(60000);
+    await p.hide(false);
+    await fill(p);
+    await p.clock.runFor(15000);
+    assert.strictEqual((await state(p)).submits, 1);
+    assert.strictEqual(await p.evaluate(() => sessionStorage.getItem("nh-signin-reloads")), null);
+    await p.done();
+  });
+
+  await test("visibility: the two-factor focus wait also counts only visible time", async () => {
+    const p = await timedPage(twoFactor() + "<script>document.hasFocus = () => false;</script>");
+    const said = () => p.evaluate(() => document.documentElement.dataset.nhSignin);
+    await p.clock.runFor(4000);
+    await p.hide(true);
+    await p.clock.runFor(60000);
+    await p.hide(false);
+    await p.clock.runFor(5999);
+    assert.strictEqual(await said(), undefined);
+    await p.clock.runFor(1);
+    assert.strictEqual(await said(), "page never had focus, paste the code yourself");
+    assert.strictEqual(await p.evaluate(() => window.__reads), 0);
+    await p.done();
+  });
+
   // Reloading an unfilled login page: each load waits 10 seconds, so these run side by side.
   await Promise.all([
     test("reload: a login page that stays empty reloads exactly 3 times, then stops and says why", async () => {
